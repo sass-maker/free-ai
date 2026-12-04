@@ -7,6 +7,7 @@ import {
   selectCandidates,
 } from '../src/router/select-model';
 import type { Env, ModelCandidate, ModelStateSnapshot } from '../src/types';
+import { makeTestEnv } from './helpers/env';
 
 const defaultCaps = {
   toolCalling: false,
@@ -666,11 +667,12 @@ it('penalizes persistent failure evidence in the score after enough attempts', (
 describe('direct Mistral API opt-in', () => {
   it.each([undefined, 'false', 'TRUE'])('requires explicit enabled=true, got %s', (setting) => {
     const env = {
+      ...makeTestEnv().env,
       MISTRAL_API_KEY: 'synthetic-key',
       MISTRAL_API_ENABLED: setting,
       WORKERS_AI_ENABLED: 'true',
       AI: { run: async () => ({}) },
-    } as Env;
+    };
 
     const models = getModelRegistry(env);
     expect(models.some((model) => model.provider === 'mistral')).toBe(false);
@@ -685,7 +687,7 @@ describe('direct Mistral API opt-in', () => {
   });
 
   it('keeps the supported direct models with a key and explicit opt-in', () => {
-    const env = { MISTRAL_API_ENABLED: 'true' } as Env;
+    const env = { ...makeTestEnv().env, MISTRAL_API_ENABLED: 'true' };
     expect(getModelRegistry(env).some((model) => model.provider === 'mistral')).toBe(false);
     expect(
       getModelRegistry({ ...env, MISTRAL_API_KEY: 'synthetic-key' })
