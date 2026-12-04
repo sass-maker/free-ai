@@ -18,6 +18,7 @@ const registry = getModelRegistry({
   GITHUB_TOKEN: 'benchmark',
   COHERE_API_KEY: 'benchmark',
   MISTRAL_API_KEY: 'benchmark',
+  MISTRAL_API_ENABLED: 'true',
   ZAI_API_KEY: 'benchmark',
   MODELSCOPE_API_KEY: 'benchmark',
   SILICONFLOW_API_KEY: 'benchmark',

@@ -237,6 +237,7 @@ export interface Env {
   GITHUB_TOKEN?: string;
   COHERE_API_KEY?: string;
   MISTRAL_API_KEY?: string;
+  MISTRAL_API_ENABLED?: string;
   TOGETHER_API_KEY?: string;
   ZAI_API_KEY?: string;
   MODELSCOPE_API_KEY?: string;

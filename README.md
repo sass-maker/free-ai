@@ -26,6 +26,8 @@ This gateway is built to be hyper-scalable, stateless, and 100% free using the C
 
 The committed Cloudflare config is free-first. Workers AI is enabled only as a fallback behind non-Cloudflare providers and is capped by `NEURON_BUDGET` at 9,500 neurons/day. Workers Logs sampling is off, CPU is capped to the Workers Free limit, and the unused Cloudflare Rate Limiting binding is not configured. Run `pnpm audit:cloudflare-costs` before deployment prep; `pnpm check` runs it automatically. See [docs/operations/cloudflare-cost-guardrails.md](docs/operations/cloudflare-cost-guardrails.md) for the current guardrails.
 
+Direct Mistral API inference is off unless `MISTRAL_API_ENABLED=true` and a key is present. Mistral Free no longer includes API inference beginning January 1, 2027; enable direct inference only after confirming the workspace has API access and an approved budget. This does not disable Mistral models hosted by other providers. Explicit direct Mistral model pins are unavailable while the provider is off.
+
 ## Authentication & Project ID
 
 Production gateway requests require a Bearer token:
