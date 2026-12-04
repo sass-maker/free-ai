@@ -117,6 +117,57 @@ describe('automatic schema output', () => {
     expect(await response.json()).toMatchObject({ x_gateway: { attempts: 2, provider: 'groq' } });
   });
 
+  it.each([503, 429])(
+    'fails without weakening strict output when Gemini and Groq both fail (%i)',
+    async (groqStatus) => {
+      const { getModelRegistry } =
+        await vi.importActual<typeof import('../src/config')>('../src/config');
+      const environment = {
+        ...env(),
+        MISTRAL_API_KEY: 'synthetic-key',
+        WORKERS_AI_ENABLED: 'true',
+        AI: { run: vi.fn() },
+        MODEL_REGISTRY_JSON: JSON.stringify([
+          candidate('gemini', 'gemini-3.5-flash-lite'),
+          candidate('groq', 'openai/gpt-oss-120b'),
+          candidate('mistral', 'codestral-latest'),
+          {
+            ...candidate('mistral', 'ministral-8b-latest'),
+            provider: 'workers_ai',
+          },
+        ]),
+      };
+      mocks.registry = getModelRegistry(environment);
+      expect(mocks.registry.map((model) => model.provider)).toEqual([
+        'gemini',
+        'groq',
+        'workers_ai',
+      ]);
+
+      const bodies: Array<Record<string, unknown>> = [];
+      vi.stubGlobal('fetch', async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body));
+        bodies.push(body);
+        return Response.json(
+          { error: { message: 'Synthetic upstream unavailable' } },
+          { status: body.model === 'gemini-3.5-flash-lite' ? 503 : groqStatus }
+        );
+      });
+
+      const response = await app.fetch(request(), environment, makeCtx());
+      expect(response.ok).toBe(false);
+      expect(bodies.map((body) => body.model)).toEqual([
+        'gemini-3.5-flash-lite',
+        'openai/gpt-oss-120b',
+      ]);
+      for (const body of bodies) {
+        expect(body.response_format).toEqual(format);
+        expect(body.max_tokens).toBe(2000);
+      }
+      expect(environment.AI.run).not.toHaveBeenCalled();
+    }
+  );
+
   it('admits documented Mistral schema models while excluding unqualified models', () => {
     const selected = selectCandidates(
       [

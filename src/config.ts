@@ -1040,7 +1040,8 @@ const SIMPLE_PROVIDER_KEY_CHECKERS: Partial<Record<TextProvider, (env: Env) => b
   nvidia: (env) => Boolean(env.NVIDIA_API_KEY),
   github_models: (env) => Boolean(env.GITHUB_TOKEN),
   cohere: (env) => Boolean(env.COHERE_API_KEY),
-  mistral: (env) => Boolean(env.MISTRAL_API_KEY),
+  // A key alone does not mean the Mistral workspace has inference access.
+  mistral: (env) => env.MISTRAL_API_ENABLED === 'true' && Boolean(env.MISTRAL_API_KEY),
   zai: (env) => Boolean(env.ZAI_API_KEY),
   modelscope: (env) => Boolean(env.MODELSCOPE_API_KEY),
   siliconflow: (env) => Boolean(env.SILICONFLOW_API_KEY),

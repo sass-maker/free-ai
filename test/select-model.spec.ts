@@ -7,6 +7,7 @@ import {
   selectCandidates,
 } from '../src/router/select-model';
 import type { Env, ModelCandidate, ModelStateSnapshot } from '../src/types';
+import { makeTestEnv } from './helpers/env';
 
 const defaultCaps = {
   toolCalling: false,
@@ -661,4 +662,37 @@ it('penalizes persistent failure evidence in the score after enough attempts', (
       { stream: false, now: Date.now() }
     ).map((c) => c.id)
   ).toEqual(['b', 'a', 'c']);
+});
+
+describe('direct Mistral API opt-in', () => {
+  it.each([undefined, 'false', 'TRUE'])('requires explicit enabled=true, got %s', (setting) => {
+    const env = {
+      ...makeTestEnv().env,
+      MISTRAL_API_KEY: 'synthetic-key',
+      MISTRAL_API_ENABLED: setting,
+      WORKERS_AI_ENABLED: 'true',
+      AI: { run: async () => ({}) },
+    };
+
+    const models = getModelRegistry(env);
+    expect(models.some((model) => model.provider === 'mistral')).toBe(false);
+    expect(models.some((model) => model.id === 'workers-ai-mistral-7b')).toBe(true);
+    expect(
+      selectCandidates(models, new Map(), {
+        now: Date.now(),
+        stream: false,
+        modelOverride: 'codestral-latest',
+      })
+    ).toEqual([]);
+  });
+
+  it('keeps the supported direct models with a key and explicit opt-in', () => {
+    const env = { ...makeTestEnv().env, MISTRAL_API_ENABLED: 'true' };
+    expect(getModelRegistry(env).some((model) => model.provider === 'mistral')).toBe(false);
+    expect(
+      getModelRegistry({ ...env, MISTRAL_API_KEY: 'synthetic-key' })
+        .filter((model) => model.provider === 'mistral')
+        .map((model) => model.id)
+    ).toEqual(['mistral-codestral', 'mistral-ministral-8b', 'mistral-ministral-3b']);
+  });
 });
