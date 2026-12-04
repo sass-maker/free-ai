@@ -120,9 +120,8 @@ describe('automatic schema output', () => {
   it.each([503, 429])(
     'fails without weakening strict output when Gemini and Groq both fail (%i)',
     async (groqStatus) => {
-      const { getModelRegistry } = await vi.importActual<typeof import('../src/config')>(
-        '../src/config'
-      );
+      const { getModelRegistry } =
+        await vi.importActual<typeof import('../src/config')>('../src/config');
       const environment = {
         ...env(),
         MISTRAL_API_KEY: 'synthetic-key',
