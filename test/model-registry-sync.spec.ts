@@ -22,6 +22,6 @@ describe('reviewed model registry sync', () => {
     expect(models).not.toContain('z-ai/glm-5.2:free');
     expect(models).not.toContain('liquid/lfm-2.5-2.6b:free');
     expect(models).not.toContain('cohere/north-mini-code:free');
-    expect(models).toContain('dots-studio/dots-3-note-preview:free');
+    expect(models).not.toContain('dots-studio/dots-3-note-preview:free');
   });
 });
