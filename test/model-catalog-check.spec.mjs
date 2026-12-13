@@ -204,7 +204,11 @@ describe('model catalog checker', () => {
 
   it('does not send retired inactive aliases to catalog verification', () => {
     const models = getModelCatalogEntries();
-    const retired = new Set(['z-ai/glm-5.2:free', 'inclusionai/ling-3.0-flash-fin:free']);
+    const retired = new Set([
+      'z-ai/glm-5.2:free',
+      'inclusionai/ling-3.0-flash-fin:free',
+      'dots-studio/dots-3-note-preview:free',
+    ]);
     const available = new Set(
       models
         .filter((model) => model.provider === 'openrouter' && !retired.has(model.model))
@@ -214,8 +218,8 @@ describe('model catalog checker', () => {
       { provider: 'openrouter', status: 'ok', all: available, addable: new Set() },
     ]);
     expect(report.stale).toEqual([]);
-    expect(report.ok.some((model) => model.model === 'dots-studio/dots-3-note-preview:free')).toBe(
-      true
+    expect(report.disabledStale.map((model) => model.model)).toContain(
+      'dots-studio/dots-3-note-preview:free'
     );
   });
 

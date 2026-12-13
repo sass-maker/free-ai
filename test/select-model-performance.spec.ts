@@ -46,18 +46,18 @@ function digest(value: unknown): string {
 
 describe('model selection performance', () => {
   it('model selection scales across the supported registry size', () => {
-    expect(registry).toHaveLength(29);
+    expect(registry).toHaveLength(28);
     const metrics: string[] = [];
     const observedHashes: Record<number, string> = {};
 
-    // Keep the current 29-candidate registry; stalled NVIDIA20B is manual-only.
+    // Keep the current 28-candidate registry; stalled NVIDIA20B is manual-only.
     // The hashes pin the intentional automatic-selection change, not a speed claim.
     const expectedHashes: Record<number, string> = {
-      20: '8e909ed9d078936278bb00ed00740d98cc4dbbe6998e720d3197dec7900032c0',
-      29: 'd267a19286ffc2fb93bae6a4c1e8af6442a786f20c4edf75f8a650643938503e',
+      20: '4e4de8573e5f7de9c0540aef0e4fad2b4fcd432bd7ac78660bf13903aed6b564',
+      28: '61b817c1964f489ff82a975cb4807403ec1205e7cd61c69fe2cb8d496b4d1eb4',
     };
 
-    for (const size of [20, 29]) {
+    for (const size of [20, 28]) {
       const candidates = registry.slice(0, size);
       const states = new Map(
         candidates.map((candidate, index) => {

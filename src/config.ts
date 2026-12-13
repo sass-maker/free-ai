@@ -213,7 +213,7 @@ const DEFAULT_MODELS: ModelCandidate[] = [
     model: 'dots-studio/dots-3-note-preview:free',
     reasoning: 'medium',
     supportsStreaming: true,
-    enabled: true, // OpenRouter catalog expiry: 2026-12-31 (checked 2026-10-05)
+    enabled: false, // Missing from the official OpenRouter catalog on 2026-12-13.
     priority: 0.5,
     capabilities: {
       toolCalling: true,
