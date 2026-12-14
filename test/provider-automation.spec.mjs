@@ -238,6 +238,47 @@ describe('bounded text-provider smoke', () => {
     }
   );
 
+  it.each(['openrouter', 'pollinations'])(
+    'does not retry an upstream 429 from %s when the free OpenRouter alias cannot help',
+    async (provider) => {
+      const freeAlias = {
+        id: 'openrouter-openrouter-free',
+        model: 'openrouter/free',
+        provider: 'openrouter',
+        type: 'chat',
+        enabled: true,
+      };
+      const first =
+        provider === 'openrouter'
+          ? freeAlias
+          : { id: 'pollinations-openai', provider, type: 'chat', enabled: true };
+      const models = first === freeAlias ? [freeAlias] : [first, freeAlias];
+      const calls = [];
+      const fetchImpl = vi.fn(async (url, init = {}) => {
+        if (String(url).endsWith('/v1/models')) return Response.json({ data: models });
+        const body = JSON.parse(init.body);
+        calls.push(body.model);
+        return body.model === first.id
+          ? Response.json(
+              { error: { type: 'usage_retriable', upstream_status: 429 } },
+              { status: 502 }
+            )
+          : Response.json({ ok: true });
+      });
+
+      const report = await runTextProviderSmoke({
+        baseUrl: 'https://gateway.test',
+        gatewayKey: 'test-key',
+        fetchImpl,
+      });
+
+      expect(calls).toEqual(models.map((model) => model.id));
+      expect(report.ok).toBe(false);
+      expect(report.results[0]).toMatchObject({ provider, ok: false, upstream_status: 429 });
+      expect(report.results[0]).not.toHaveProperty('initial_attempt');
+    }
+  );
+
   it('retains only the numeric upstream status and error class from failed replay responses', async () => {
     const fetchImpl = vi.fn(async (url) => {
       if (String(url).endsWith('/v1/models')) {
