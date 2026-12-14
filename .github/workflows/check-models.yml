@@ -173,6 +173,15 @@ jobs:
             console.error('::warning::Diagnostic-only pins absent from a provider catalog. See the catalog artifact.');
           }
           console.log(`- Replay smoke: ${smoke.status}`);
+          for (const result of smoke.results ?? []) {
+            if (result.initial_attempt) {
+              const first = result.initial_attempt;
+              console.log(`  - ${result.provider}: ${first.model} hit upstream HTTP ${first.upstream_status}; zero-cost fallback ${result.model} ${result.ok ? 'passed' : 'failed'}.`);
+            }
+            if (!result.ok) {
+              console.log(`  - ${result.provider}: ${result.model} failed (${result.error ?? 'unknown error'}, upstream HTTP ${result.upstream_status ?? 'unknown'}).`);
+            }
+          }
           console.log(`- Live gateway health: ${health.ok ? 'healthy' : 'failed'}`);
           console.log(`- Live 7-day failure rate: ${(health.analytics_7d.failure_rate * 100).toFixed(2)}%`);
           if (incomplete.length) {

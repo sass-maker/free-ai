@@ -169,6 +169,75 @@ describe('bounded text-provider smoke', () => {
     expect(replayBodies.every((body) => body.include_completion === false)).toBe(true);
   });
 
+  it.each([
+    { firstStatus: 429, freeEnabled: true, lastStatus: 200, expectedAttempts: 2, ok: true },
+    { firstStatus: 429, freeEnabled: true, lastStatus: 429, expectedAttempts: 2, ok: false },
+    { firstStatus: 429, freeEnabled: false, lastStatus: 200, expectedAttempts: 1, ok: false },
+    {
+      firstStatus: 429,
+      freeEnabled: true,
+      aliasModel: 'openrouter/other',
+      lastStatus: 200,
+      expectedAttempts: 1,
+      ok: false,
+    },
+    { firstStatus: 402, freeEnabled: true, lastStatus: 200, expectedAttempts: 1, ok: false },
+  ])(
+    'reports OpenRouter upstream $firstStatus after $expectedAttempts attempts with final ok=$ok',
+    async ({ firstStatus, freeEnabled, aliasModel, lastStatus, expectedAttempts, ok }) => {
+      const pinned = 'openrouter-google-gemma-4-26b-a4b-it-free';
+      const freeAlias = 'openrouter-openrouter-free';
+      const calls = [];
+      const fetchImpl = vi.fn(async (url, init = {}) => {
+        if (String(url).endsWith('/v1/models')) {
+          return Response.json({
+            data: [
+              { id: pinned, provider: 'openrouter', type: 'chat', enabled: true },
+              { id: 'another-model', provider: 'openrouter', type: 'chat', enabled: true },
+              {
+                id: freeAlias,
+                model: aliasModel ?? 'openrouter/free',
+                provider: 'openrouter',
+                type: 'chat',
+                enabled: freeEnabled,
+              },
+            ],
+          });
+        }
+        const body = JSON.parse(init.body);
+        calls.push(body);
+        const upstreamStatus = body.model === pinned ? firstStatus : lastStatus;
+        if (upstreamStatus === 200) return Response.json({ ok: true });
+        const type = upstreamStatus === 429 ? 'usage_retriable' : 'provider_fatal';
+        return Response.json({ error: { type, upstream_status: upstreamStatus } }, { status: 502 });
+      });
+
+      const report = await runTextProviderSmoke({
+        baseUrl: 'https://gateway.test',
+        gatewayKey: 'test-key',
+        fetchImpl,
+      });
+
+      expect(report).toMatchObject({ ok, providers_checked: 1 });
+      expect(calls.map((call) => call.model)).toEqual(
+        expectedAttempts === 2 ? [pinned, freeAlias] : [pinned]
+      );
+      expect(
+        calls.every((call) => call.max_tokens === 8 && call.include_completion === false)
+      ).toBe(true);
+      if (expectedAttempts === 2) {
+        expect(report.results[0]).toMatchObject({
+          model: freeAlias,
+          ok,
+          initial_attempt: { model: pinned, error: 'usage_retriable', upstream_status: 429 },
+        });
+      } else {
+        expect(report.results[0]).toMatchObject({ model: pinned, ok: false });
+        expect(report.results[0]).not.toHaveProperty('initial_attempt');
+      }
+    }
+  );
+
   it('retains only the numeric upstream status and error class from failed replay responses', async () => {
     const fetchImpl = vi.fn(async (url) => {
       if (String(url).endsWith('/v1/models')) {

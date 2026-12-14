@@ -33,7 +33,10 @@ files (cron) — those are authoritative, not this page.
      `model-sync.patch`, and `smoke-report.json` on every run.
   3. Runs an optional bounded `/v1/debug/replay` smoke: one enabled model per
      provider, eight output tokens maximum, and Workers AI excluded. It skips
-     without making calls when `GATEWAY_API_KEY` is absent.
+     without making calls when `GATEWAY_API_KEY` is absent. After a retryable
+     OpenRouter upstream 429, it tries the enabled `openrouter/free` alias once
+     and records both attempts in the artifact and summary. A fallback failure
+     fails the check. Other errors keep the single-attempt behavior.
   4. Opens or updates `[provider-registry] Catalog drift or coverage gap` and
      fails on drift, incomplete catalog coverage, or smoke failure. A fully
      healthy run closes the issue.

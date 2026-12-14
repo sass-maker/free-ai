@@ -3,6 +3,7 @@
 const DEFAULT_BASE_URL = process.env.FREE_AI_BASE_URL || 'https://ai-gateway.sassmaker.com';
 const REQUEST_TIMEOUT_MS = 45_000;
 const MAX_OUTPUT_TOKENS = 8;
+const OPENROUTER_FREE_MODEL_ID = 'openrouter-openrouter-free';
 const KNOWN_FAILURE_CLASSES = new Set([
   'safety_refusal',
   'usage_retriable',
@@ -10,9 +11,9 @@ const KNOWN_FAILURE_CLASSES = new Set([
   'provider_fatal',
 ]);
 
-function oneEnabledModelPerProvider(payload, includeWorkersAi) {
+function oneEnabledModelPerProvider(models, includeWorkersAi) {
   const selected = new Map();
-  for (const model of Array.isArray(payload?.data) ? payload.data : []) {
+  for (const model of models) {
     if (model?.type !== 'chat' || model.enabled === false || !model.provider || !model.id) continue;
     if (!includeWorkersAi && model.provider === 'workers_ai') continue;
     if (!selected.has(model.provider)) selected.set(model.provider, model);
@@ -119,10 +120,32 @@ export async function runTextProviderSmoke(options = {}) {
       return modelsFailedResult(baseUrl, modelsResponse.response.status);
     }
 
-    const models = oneEnabledModelPerProvider(modelsResponse.body, includeWorkersAi);
+    const listed = Array.isArray(modelsResponse.body?.data) ? modelsResponse.body.data : [];
+    const models = oneEnabledModelPerProvider(listed, includeWorkersAi);
+    const openRouterFree = listed.find(
+      (model) =>
+        model?.id === OPENROUTER_FREE_MODEL_ID &&
+        model.model === 'openrouter/free' &&
+        model.provider === 'openrouter' &&
+        model.type === 'chat' &&
+        model.enabled === true
+    );
     const results = [];
     for (const model of models) {
-      results.push(await smokeSingleProvider(fetchImpl, baseUrl, gatewayKey, model));
+      const first = await smokeSingleProvider(fetchImpl, baseUrl, gatewayKey, model);
+      if (
+        openRouterFree &&
+        model.provider === 'openrouter' &&
+        model.id !== openRouterFree.id &&
+        !first.ok &&
+        first.error === 'usage_retriable' &&
+        first.upstream_status === 429
+      ) {
+        const fallback = await smokeSingleProvider(fetchImpl, baseUrl, gatewayKey, openRouterFree);
+        results.push({ ...fallback, initial_attempt: first });
+      } else {
+        results.push(first);
+      }
     }
 
     return {
