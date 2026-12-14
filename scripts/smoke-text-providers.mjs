@@ -102,6 +102,39 @@ async function smokeSingleProvider(fetchImpl, baseUrl, gatewayKey, model) {
   }
 }
 
+function isOpenRouterFreeModel(model) {
+  return (
+    model?.id === OPENROUTER_FREE_MODEL_ID &&
+    model.model === 'openrouter/free' &&
+    model.provider === 'openrouter' &&
+    model.type === 'chat' &&
+    model.enabled === true
+  );
+}
+
+async function smokeConfiguredProviders(fetchImpl, baseUrl, gatewayKey, listed, includeWorkersAi) {
+  const models = oneEnabledModelPerProvider(listed, includeWorkersAi);
+  const openRouterFree = listed.find(isOpenRouterFreeModel);
+  const results = [];
+  for (const model of models) {
+    const first = await smokeSingleProvider(fetchImpl, baseUrl, gatewayKey, model);
+    if (
+      openRouterFree &&
+      model.provider === 'openrouter' &&
+      model.id !== openRouterFree.id &&
+      !first.ok &&
+      first.error === 'usage_retriable' &&
+      first.upstream_status === 429
+    ) {
+      const fallback = await smokeSingleProvider(fetchImpl, baseUrl, gatewayKey, openRouterFree);
+      results.push({ ...fallback, initial_attempt: first });
+    } else {
+      results.push(first);
+    }
+  }
+  return results;
+}
+
 export async function runTextProviderSmoke(options = {}) {
   const fetchImpl = options.fetchImpl ?? fetch;
   const baseUrl = (options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, '');
@@ -121,37 +154,18 @@ export async function runTextProviderSmoke(options = {}) {
     }
 
     const listed = Array.isArray(modelsResponse.body?.data) ? modelsResponse.body.data : [];
-    const models = oneEnabledModelPerProvider(listed, includeWorkersAi);
-    const openRouterFree = listed.find(
-      (model) =>
-        model?.id === OPENROUTER_FREE_MODEL_ID &&
-        model.model === 'openrouter/free' &&
-        model.provider === 'openrouter' &&
-        model.type === 'chat' &&
-        model.enabled === true
+    const results = await smokeConfiguredProviders(
+      fetchImpl,
+      baseUrl,
+      gatewayKey,
+      listed,
+      includeWorkersAi
     );
-    const results = [];
-    for (const model of models) {
-      const first = await smokeSingleProvider(fetchImpl, baseUrl, gatewayKey, model);
-      if (
-        openRouterFree &&
-        model.provider === 'openrouter' &&
-        model.id !== openRouterFree.id &&
-        !first.ok &&
-        first.error === 'usage_retriable' &&
-        first.upstream_status === 429
-      ) {
-        const fallback = await smokeSingleProvider(fetchImpl, baseUrl, gatewayKey, openRouterFree);
-        results.push({ ...fallback, initial_attempt: first });
-      } else {
-        results.push(first);
-      }
-    }
 
     return {
-      ok: models.length > 0 && results.every((result) => result.ok),
-      status: models.length > 0 ? 'completed' : 'failed',
-      reason: models.length > 0 ? null : 'no enabled text providers found',
+      ok: results.length > 0 && results.every((result) => result.ok),
+      status: results.length > 0 ? 'completed' : 'failed',
+      reason: results.length > 0 ? null : 'no enabled text providers found',
       base_url: baseUrl,
       max_output_tokens: MAX_OUTPUT_TOKENS,
       included_workers_ai: includeWorkersAi,
