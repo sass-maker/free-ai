@@ -138,6 +138,32 @@ describe('private Fleet gateway HTTP boundary', () => {
     expect(dispatch).toHaveBeenCalledOnce();
   });
 
+  it.each([undefined, 'app-health'])(
+    'permits App Health model-auto chat through the private entrypoint with attribution %s',
+    async (projectId) => {
+      const { env } = makeTestEnv();
+      const dispatch = vi.fn(async (forwarded: Request) => {
+        expect(forwarded.headers.get('authorization')).toBe('Bearer test-gateway-key');
+        expect(forwarded.headers.get('x-gateway-project-id')).toBe('app-health');
+        expect(forwarded.headers.get('cf-connecting-ip')).toBe('fleet:app-health');
+        expect(await forwarded.json()).toMatchObject({
+          model: 'auto',
+          project_id: 'app-health',
+          stream: false,
+          max_tokens: 2400,
+        });
+        return new Response(null, { status: 204 });
+      });
+      const response = await fetchFleetRequest(
+        request({ project_id: projectId, stream: false, max_tokens: 2400 }, 'app-health'),
+        env,
+        dispatch
+      );
+      expect(response.status).toBe(204);
+      expect(dispatch).toHaveBeenCalledOnce();
+    }
+  );
+
   it('reuses real public request validation after internal authentication', async () => {
     const { env } = makeTestEnv();
     const response = await fetchFleetRequest(
@@ -149,15 +175,29 @@ describe('private Fleet gateway HTTP boundary', () => {
     expect(JSON.stringify(await response.json())).not.toContain('invalid_api_key');
   });
 
-  it('keeps the public endpoint closed to the service-binding placeholder and spoofed internal headers', async () => {
-    const { env } = makeTestEnv();
-    const req = request();
-    req.headers.set('x-gateway-internal', '1');
-    expect((await app.fetch(req, env, makeCtx())).status).toBe(401);
-  });
+  it.each(['live', 'app-health'])(
+    'keeps the public endpoint closed to spoofed internal headers: %s',
+    async (project) => {
+      const { env } = makeTestEnv();
+      const req = request({}, project);
+      req.headers.set('x-gateway-internal', '1');
+      expect((await app.fetch(req, env, makeCtx())).status).toBe(401);
+    }
+  );
 
   it.each([
     { project: 'unknown', path: '/v1/chat/completions', body: {}, status: 400 },
+    { project: 'site-health', path: '/v1/chat/completions', body: {}, status: 400 },
+    { project: 'app-health', path: '/v1/embeddings', body: {}, status: 400 },
+    { project: 'app-health', path: '/v1/decide', body: {}, status: 400 },
+    { project: 'app-health', path: '/v1/compare', body: {}, status: 400 },
+    { project: 'app-health', path: '/v1/chat/completions', body: { model: 'named' }, status: 400 },
+    {
+      project: 'app-health',
+      path: '/v1/chat/completions',
+      body: { project_id: 'live' },
+      status: 400,
+    },
     { project: 'live', path: '/v1/debug/replay', body: {}, status: 404 },
     { project: 'live', path: '/v1/chat/completions', body: { project_id: 'reader' }, status: 400 },
     {
@@ -222,6 +262,7 @@ describe('private native embeddings and budget', () => {
 
   it.each([
     { project: 'unknown', model: '@cf/baai/bge-base-en-v1.5', input: { text: ['a'] } },
+    { project: 'app-health', model: '@cf/baai/bge-base-en-v1.5', input: { text: ['a'] } },
     { project: 'live', model: '@cf/meta/llama-3.1-8b-instruct-fp8-fast', input: { prompt: 'a' } },
     {
       project: 'knowledge-base',

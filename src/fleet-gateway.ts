@@ -77,7 +77,9 @@ export async function fetchFleetRequest(
     return Response.json({ error: { message: 'Unsupported Fleet operation' } }, { status: 404 });
   }
   const project = request.headers.get('x-gateway-project-id');
-  if (!isFleetProject(project)) {
+  // App Health needs only automatic chat for its private owner research workflows.
+  // Keep the shared Fleet project and native inference permissions unchanged.
+  if (!isFleetProject(project) && !(project === 'app-health' && path === '/v1/chat/completions')) {
     return Response.json({ error: { message: 'Unknown Fleet project' } }, { status: 400 });
   }
   if (!env.GATEWAY_API_KEY)
@@ -94,6 +96,12 @@ export async function fetchFleetRequest(
   if (body.project_id !== undefined && body.project_id !== project) {
     return Response.json(
       { error: { message: 'Project attribution does not match' } },
+      { status: 400 }
+    );
+  }
+  if (project === 'app-health' && body.model !== 'auto') {
+    return Response.json(
+      { error: { message: 'App Health requires automatic model selection' } },
       { status: 400 }
     );
   }
