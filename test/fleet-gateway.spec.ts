@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import app from '../src/index';
-import { fetchFleetRequest, runFleetNative } from '../src/fleet-gateway';
+import { fetchAppHealthRequest, fetchFleetRequest, runFleetNative } from '../src/fleet-gateway';
 import { makeCtx, makeTestEnv } from './helpers/env';
 import { requestColo } from '../src/router/regional-availability';
 import {
@@ -139,7 +139,7 @@ describe('private Fleet gateway HTTP boundary', () => {
   });
 
   it.each([undefined, 'app-health'])(
-    'permits App Health model-auto chat through the private entrypoint with attribution %s',
+    'permits App Health model-auto chat through the dedicated entrypoint with attribution %s',
     async (projectId) => {
       const { env } = makeTestEnv();
       const dispatch = vi.fn(async (forwarded: Request) => {
@@ -154,7 +154,7 @@ describe('private Fleet gateway HTTP boundary', () => {
         });
         return new Response(null, { status: 204 });
       });
-      const response = await fetchFleetRequest(
+      const response = await fetchAppHealthRequest(
         request({ project_id: projectId, stream: false, max_tokens: 2400 }, 'app-health'),
         env,
         dispatch
@@ -179,7 +179,7 @@ describe('private Fleet gateway HTTP boundary', () => {
     const req = request({}, 'app-health');
     for (const [name, value] of headers) req.headers.set(name, value);
     const dispatch = vi.fn(async () => new Response(null, { status: 204 }));
-    expect((await fetchFleetRequest(req, env, dispatch)).status).toBe(400);
+    expect((await fetchAppHealthRequest(req, env, dispatch)).status).toBe(400);
     expect(dispatch).not.toHaveBeenCalled();
   });
 
@@ -221,16 +221,7 @@ describe('private Fleet gateway HTTP boundary', () => {
   it.each([
     { project: 'unknown', path: '/v1/chat/completions', body: {}, status: 400 },
     { project: 'site-health', path: '/v1/chat/completions', body: {}, status: 400 },
-    { project: 'app-health', path: '/v1/embeddings', body: {}, status: 400 },
-    { project: 'app-health', path: '/v1/decide', body: {}, status: 400 },
-    { project: 'app-health', path: '/v1/compare', body: {}, status: 400 },
-    { project: 'app-health', path: '/v1/chat/completions', body: { model: 'named' }, status: 400 },
-    {
-      project: 'app-health',
-      path: '/v1/chat/completions',
-      body: { project_id: 'live' },
-      status: 400,
-    },
+    { project: 'app-health', path: '/v1/chat/completions', body: {}, status: 400 },
     { project: 'live', path: '/v1/debug/replay', body: {}, status: 404 },
     { project: 'live', path: '/v1/chat/completions', body: { project_id: 'reader' }, status: 400 },
     {
@@ -250,6 +241,50 @@ describe('private Fleet gateway HTTP boundary', () => {
       expect(dispatch).not.toHaveBeenCalled();
     }
   );
+
+  it.each([
+    { project: 'app-health', path: '/v1/embeddings', body: {}, status: 404 },
+    { project: 'app-health', path: '/v1/decide', body: {}, status: 404 },
+    { project: 'app-health', path: '/v1/compare', body: {}, status: 404 },
+    { project: 'app-health', path: '/v1/chat/completions', body: { model: 'named' }, status: 400 },
+    {
+      project: 'app-health',
+      path: '/v1/chat/completions',
+      body: { project_id: 'live' },
+      status: 400,
+    },
+    { project: 'live', path: '/v1/chat/completions', body: {}, status: 400 },
+    { project: 'live', path: '/v1/embeddings', body: { project_id: 'live' }, status: 404 },
+    { project: 'site-health', path: '/v1/chat/completions', body: {}, status: 400 },
+  ])(
+    'rejects alternate identity, route or model through the dedicated binding: $project $path',
+    async ({ project, path, body, status }) => {
+      const { env } = makeTestEnv();
+      const dispatch = vi.fn(async () => new Response(null, { status: 204 }));
+      expect(
+        (await fetchAppHealthRequest(request(body, project, path), env, dispatch)).status
+      ).toBe(status);
+      expect(dispatch).not.toHaveBeenCalled();
+    }
+  );
+
+  it('requires an App Health project header and the gateway credential even on its dedicated binding', async () => {
+    const { env } = makeTestEnv();
+    const missing = request({}, 'app-health');
+    missing.headers.delete('x-gateway-project-id');
+    const dispatch = vi.fn(async () => new Response(null, { status: 204 }));
+    expect((await fetchAppHealthRequest(missing, env, dispatch)).status).toBe(400);
+    expect(
+      (
+        await fetchAppHealthRequest(
+          request({}, 'app-health'),
+          { ...env, GATEWAY_API_KEY: '' },
+          dispatch
+        )
+      ).status
+    ).toBe(503);
+    expect(dispatch).not.toHaveBeenCalled();
+  });
 
   it('fails closed without the gateway credential without dispatching', async () => {
     const { env } = makeTestEnv({ GATEWAY_API_KEY: '' });

@@ -64,22 +64,38 @@ async function readBody(request: Request): Promise<Record<string, unknown>> {
 }
 
 /** Called only by the named, private service entrypoint; never by public HTTP. */
-export async function fetchFleetRequest(
+export function fetchFleetRequest(
   request: Request,
   env: Env,
   dispatch: (request: Request) => Promise<Response>
 ): Promise<Response> {
+  return fetchGatewayRequest(request, env, dispatch, false);
+}
+
+/** The dedicated AppHealthGateway entrypoint has one fixed caller identity. */
+export function fetchAppHealthRequest(
+  request: Request,
+  env: Env,
+  dispatch: (request: Request) => Promise<Response>
+): Promise<Response> {
+  return fetchGatewayRequest(request, env, dispatch, true);
+}
+
+async function fetchGatewayRequest(
+  request: Request,
+  env: Env,
+  dispatch: (request: Request) => Promise<Response>,
+  appHealthOnly: boolean
+): Promise<Response> {
   const path = new URL(request.url).pathname;
-  if (
-    request.method !== 'POST' ||
-    !['/v1/chat/completions', '/v1/embeddings', '/v1/decide', '/v1/compare'].includes(path)
-  ) {
+  const allowedPaths = appHealthOnly
+    ? ['/v1/chat/completions']
+    : ['/v1/chat/completions', '/v1/embeddings', '/v1/decide', '/v1/compare'];
+  if (request.method !== 'POST' || !allowedPaths.includes(path)) {
     return Response.json({ error: { message: 'Unsupported Fleet operation' } }, { status: 404 });
   }
   const project = request.headers.get('x-gateway-project-id');
-  // App Health needs only automatic chat for its private owner research workflows.
-  // Keep the shared Fleet project and native inference permissions unchanged.
-  if (!isFleetProject(project) && !(project === 'app-health' && path === '/v1/chat/completions')) {
+  if (appHealthOnly ? project !== 'app-health' : !isFleetProject(project)) {
     return Response.json({ error: { message: 'Unknown Fleet project' } }, { status: 400 });
   }
   if (!env.GATEWAY_API_KEY)
@@ -100,7 +116,7 @@ export async function fetchFleetRequest(
     );
   }
   if (
-    project === 'app-health' &&
+    appHealthOnly &&
     (body.model !== 'auto' ||
       request.headers.has('x-gateway-force-model') ||
       request.headers.has('x-gateway-force-provider'))

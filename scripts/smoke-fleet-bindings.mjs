@@ -31,6 +31,18 @@ const consumer = `export default {async fetch(req,env){
   const embedded=await modal.json();
   return Response.json({dimension:result.data[0].length,pooling:result.pooling,model:result.model,denied,calls:await env.AI_STUB.count(),validationStatus:invalid.status,chatStatus:chat.status,chatText:completion.choices?.[0]?.message?.content,decisionStatus:decided.status,decisionAnswer:decided.answers?.[0]?.value,decisionProvider:decided.provider,comparisonStatus:compared.results?.[0]?.status,jevStatus:compared.results?.[1]?.error?.code,sameInput:decided.input_hash===compared.input_hash,modalStatus:modal.status,modalProvider:embedded.x_gateway?.provider,modalModel:embedded.model,modalDimension:embedded.data?.[0]?.embedding?.length});
 }}`;
+const appHealthConsumer = `export default {async fetch(req,env){
+  const call=(project,path='/v1/chat/completions',body={},headers={})=>env.FREE_AI.fetch(new Request('https://fleet.internal'+path,{method:'POST',headers:{'x-gateway-project-id':project,'content-type':'application/json',...headers},body:JSON.stringify({model:'auto',messages:[{role:'user',content:'synthetic'}],...body})}));
+  const validScope=await call('app-health','/v1/chat/completions',{max_tokens:8193});
+  const validation=await validScope.text();
+  const impersonate=await call('live');
+  const mismatch=await call('app-health','/v1/chat/completions',{project_id:'live'});
+  const embed=await call('live','/v1/embeddings');
+  const forced=await call('app-health','/v1/chat/completions',{}, {'x-gateway-force-model':'codestral-latest'});
+  let nativeDenied=false;
+  try{await env.FREE_AI.run('live','@cf/baai/bge-base-en-v1.5',{text:['synthetic']});}catch{nativeDenied=true;}
+  return Response.json({validationStatus:validScope.status,downstreamValidation:validation.includes('8192'),impersonate:impersonate.status,mismatch:mismatch.status,embed:embed.status,forced:forced.status,nativeDenied});
+}}`;
 test('private Fleet bindings in the compiled Workers runtime', async () => {
   let decisionCalls = 0;
   let catalogCalls = 0;
@@ -144,6 +156,13 @@ test('private Fleet bindings in the compiled Workers runtime', async () => {
           AI_STUB: 'ai-stub',
         },
       },
+      {
+        name: 'app-health-consumer',
+        modules: true,
+        script: appHealthConsumer,
+        compatibilityDate: '2025-03-01',
+        serviceBindings: { FREE_AI: { name: 'gateway', entrypoint: 'AppHealthGateway' } },
+      },
     ],
   });
   try {
@@ -170,6 +189,20 @@ test('private Fleet bindings in the compiled Workers runtime', async () => {
       modalDimension: 128,
     });
     assert.equal(decisionCalls, 2, 'Jev must not make any additional provider call');
+    const appHealthWorker = await mf.getWorker('app-health-consumer');
+    assert.deepEqual(
+      await (await appHealthWorker.fetch('https://app-health-consumer.test')).json(),
+      {
+        validationStatus: 400,
+        downstreamValidation: true,
+        impersonate: 400,
+        mismatch: 400,
+        embed: 404,
+        forced: 400,
+        nativeDenied: true,
+      }
+    );
+
     const gateway = await mf.getWorker('gateway');
     const catalogUrl = 'https://gateway.test/v1/provider-catalogs/mistral';
     assert.equal((await gateway.fetch(catalogUrl)).status, 401);

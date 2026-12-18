@@ -1,6 +1,11 @@
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import app, { recordAnalytics } from './index';
-import { fetchFleetRequest, isFleetProject, runFleetNative } from './fleet-gateway';
+import {
+  fetchAppHealthRequest,
+  fetchFleetRequest,
+  isFleetProject,
+  runFleetNative,
+} from './fleet-gateway';
 import type { Env } from './types';
 
 export class FleetGateway extends WorkerEntrypoint<Env> {
@@ -28,6 +33,14 @@ export class FleetGateway extends WorkerEntrypoint<Env> {
           })
         );
     }
+  }
+}
+
+export class AppHealthGateway extends WorkerEntrypoint<Env> {
+  override fetch(request: Request): Promise<Response> {
+    return fetchAppHealthRequest(request, this.env, async (forwarded) =>
+      app.fetch(forwarded, this.env, this.ctx)
+    );
   }
 }
 
