@@ -164,6 +164,39 @@ describe('private Fleet gateway HTTP boundary', () => {
     }
   );
 
+  it.each([
+    { label: 'forced model', headers: [['x-gateway-force-model', 'codestral-latest']] },
+    { label: 'forced provider', headers: [['x-gateway-force-provider', 'mistral']] },
+    {
+      label: 'both headers',
+      headers: [
+        ['x-gateway-force-model', 'codestral-latest'],
+        ['x-gateway-force-provider', 'mistral'],
+      ],
+    },
+  ])('rejects App Health routing overrides before dispatch: $label', async ({ headers }) => {
+    const { env } = makeTestEnv();
+    const req = request({}, 'app-health');
+    for (const [name, value] of headers) req.headers.set(name, value);
+    const dispatch = vi.fn(async () => new Response(null, { status: 204 }));
+    expect((await fetchFleetRequest(req, env, dispatch)).status).toBe(400);
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it('preserves routing overrides for existing Fleet callers', async () => {
+    const { env } = makeTestEnv();
+    const req = request();
+    req.headers.set('x-gateway-force-model', 'codestral-latest');
+    req.headers.set('x-gateway-force-provider', 'mistral');
+    const dispatch = vi.fn(async (forwarded: Request) => {
+      expect(forwarded.headers.get('x-gateway-force-model')).toBe('codestral-latest');
+      expect(forwarded.headers.get('x-gateway-force-provider')).toBe('mistral');
+      return new Response(null, { status: 204 });
+    });
+    expect((await fetchFleetRequest(req, env, dispatch)).status).toBe(204);
+    expect(dispatch).toHaveBeenCalledOnce();
+  });
+
   it('reuses real public request validation after internal authentication', async () => {
     const { env } = makeTestEnv();
     const response = await fetchFleetRequest(

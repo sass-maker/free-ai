@@ -99,7 +99,12 @@ export async function fetchFleetRequest(
       { status: 400 }
     );
   }
-  if (project === 'app-health' && body.model !== 'auto') {
+  if (
+    project === 'app-health' &&
+    (body.model !== 'auto' ||
+      request.headers.has('x-gateway-force-model') ||
+      request.headers.has('x-gateway-force-provider'))
+  ) {
     return Response.json(
       { error: { message: 'App Health requires automatic model selection' } },
       { status: 400 }
