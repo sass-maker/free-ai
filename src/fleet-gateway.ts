@@ -64,20 +64,38 @@ async function readBody(request: Request): Promise<Record<string, unknown>> {
 }
 
 /** Called only by the named, private service entrypoint; never by public HTTP. */
-export async function fetchFleetRequest(
+export function fetchFleetRequest(
   request: Request,
   env: Env,
   dispatch: (request: Request) => Promise<Response>
 ): Promise<Response> {
+  return fetchGatewayRequest(request, env, dispatch, false);
+}
+
+/** The dedicated AppHealthGateway entrypoint has one fixed caller identity. */
+export function fetchAppHealthRequest(
+  request: Request,
+  env: Env,
+  dispatch: (request: Request) => Promise<Response>
+): Promise<Response> {
+  return fetchGatewayRequest(request, env, dispatch, true);
+}
+
+async function fetchGatewayRequest(
+  request: Request,
+  env: Env,
+  dispatch: (request: Request) => Promise<Response>,
+  appHealthOnly: boolean
+): Promise<Response> {
   const path = new URL(request.url).pathname;
-  if (
-    request.method !== 'POST' ||
-    !['/v1/chat/completions', '/v1/embeddings', '/v1/decide', '/v1/compare'].includes(path)
-  ) {
+  const allowedPaths = appHealthOnly
+    ? ['/v1/chat/completions']
+    : ['/v1/chat/completions', '/v1/embeddings', '/v1/decide', '/v1/compare'];
+  if (request.method !== 'POST' || !allowedPaths.includes(path)) {
     return Response.json({ error: { message: 'Unsupported Fleet operation' } }, { status: 404 });
   }
   const project = request.headers.get('x-gateway-project-id');
-  if (!isFleetProject(project)) {
+  if (appHealthOnly ? project !== 'app-health' : !isFleetProject(project)) {
     return Response.json({ error: { message: 'Unknown Fleet project' } }, { status: 400 });
   }
   if (!env.GATEWAY_API_KEY)
@@ -97,22 +115,38 @@ export async function fetchFleetRequest(
       { status: 400 }
     );
   }
-  const headers = new Headers(request.headers);
+  if (
+    appHealthOnly &&
+    (body.model !== 'auto' ||
+      request.headers.has('x-gateway-force-model') ||
+      request.headers.has('x-gateway-force-provider'))
+  ) {
+    return Response.json(
+      { error: { message: 'App Health requires automatic model selection' } },
+      { status: 400 }
+    );
+  }
+  // The dedicated server job has fixed accounting and cannot supply visitor or routing headers.
+  const headers = new Headers(
+    appHealthOnly ? { 'x-gateway-project-id': 'app-health' } : request.headers
+  );
   headers.set('authorization', `Bearer ${env.GATEWAY_API_KEY}`);
   headers.delete('x-api-key');
   headers.delete('content-length');
   headers.set('content-type', 'application/json');
-  // Preserve a forwarded visitor address; isolate addressless server jobs by project.
-  if (!headers.has('cf-connecting-ip')) headers.set('cf-connecting-ip', `fleet:${project}`);
+  // Preserve a forwarded visitor address, but reserve the App Health server-job bucket.
+  if (!headers.has('cf-connecting-ip') || headers.get('cf-connecting-ip') === 'fleet:app-health') {
+    headers.set('cf-connecting-ip', `fleet:${project}`);
+  }
   const forwarded = new Request(`https://fleet-gateway.internal${path}`, {
     method: 'POST',
     headers,
     body: JSON.stringify({ ...body, project_id: project }),
     signal: request.signal,
   });
-  attachFleetColo(forwarded, requestColo(request) ?? request.headers.get('x-gateway-caller-colo'));
+  attachFleetColo(forwarded, requestColo(request) ?? headers.get('x-gateway-caller-colo'));
   forwarded.headers.delete('x-gateway-caller-colo');
-  attachFleetModelExclusions(forwarded, request.headers.get('x-gateway-exclude-models'));
+  attachFleetModelExclusions(forwarded, headers.get('x-gateway-exclude-models'));
   forwarded.headers.delete('x-gateway-exclude-models');
   return dispatch(forwarded);
 }
