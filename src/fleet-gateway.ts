@@ -126,7 +126,10 @@ async function fetchGatewayRequest(
       { status: 400 }
     );
   }
-  const headers = new Headers(request.headers);
+  // The dedicated server job has fixed accounting and cannot supply visitor or routing headers.
+  const headers = new Headers(
+    appHealthOnly ? { 'x-gateway-project-id': 'app-health' } : request.headers
+  );
   headers.set('authorization', `Bearer ${env.GATEWAY_API_KEY}`);
   headers.delete('x-api-key');
   headers.delete('content-length');
@@ -139,9 +142,9 @@ async function fetchGatewayRequest(
     body: JSON.stringify({ ...body, project_id: project }),
     signal: request.signal,
   });
-  attachFleetColo(forwarded, requestColo(request) ?? request.headers.get('x-gateway-caller-colo'));
+  attachFleetColo(forwarded, requestColo(request) ?? headers.get('x-gateway-caller-colo'));
   forwarded.headers.delete('x-gateway-caller-colo');
-  attachFleetModelExclusions(forwarded, request.headers.get('x-gateway-exclude-models'));
+  attachFleetModelExclusions(forwarded, headers.get('x-gateway-exclude-models'));
   forwarded.headers.delete('x-gateway-exclude-models');
   return dispatch(forwarded);
 }

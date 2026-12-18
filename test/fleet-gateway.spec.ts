@@ -183,6 +183,45 @@ describe('private Fleet gateway HTTP boundary', () => {
     expect(dispatch).not.toHaveBeenCalled();
   });
 
+  it.each([undefined, 'fleet:live', '192.0.2.1'])(
+    'fixes App Health downstream attribution despite caller-supplied address %s',
+    async (address) => {
+      const { env } = makeTestEnv();
+      const req = request({}, 'app-health');
+      if (address) req.headers.set('cf-connecting-ip', address);
+      req.headers.set('x-gateway-source-endpoint', 'responses');
+      req.headers.set('x-gateway-caller-colo', 'HKG');
+      req.headers.set('x-gateway-exclude-models', '["mistral:codestral-latest"]');
+      req.headers.set('x-untrusted-header', 'ignore');
+      const dispatch = vi.fn(async (forwarded: Request) => {
+        expect(forwarded.headers.get('authorization')).toBe('Bearer test-gateway-key');
+        expect(forwarded.headers.get('x-gateway-project-id')).toBe('app-health');
+        expect(forwarded.headers.get('cf-connecting-ip')).toBe('fleet:app-health');
+        expect(forwarded.headers.has('x-gateway-source-endpoint')).toBe(false);
+        expect(forwarded.headers.has('x-untrusted-header')).toBe(false);
+        expect(requestColo(forwarded)).toBeNull();
+        expect([...fleetModelExclusions(forwarded)]).toEqual([]);
+        expect(await forwarded.json()).toMatchObject({ project_id: 'app-health', model: 'auto' });
+        return new Response(null, { status: 204 });
+      });
+      expect((await fetchAppHealthRequest(req, env, dispatch)).status).toBe(204);
+      expect(dispatch).toHaveBeenCalledOnce();
+    }
+  );
+
+  it('preserves platform-observed colo for dedicated App Health automatic routing', async () => {
+    const { env } = makeTestEnv();
+    const req = request({}, 'app-health');
+    Object.defineProperty(req, 'cf', { value: { colo: 'HKG' } });
+    req.headers.set('x-gateway-caller-colo', 'SJC');
+    const dispatch = vi.fn(async (forwarded: Request) => {
+      expect(requestColo(forwarded)).toBe('HKG');
+      return new Response(null, { status: 204 });
+    });
+    expect((await fetchAppHealthRequest(req, env, dispatch)).status).toBe(204);
+    expect(dispatch).toHaveBeenCalledOnce();
+  });
+
   it('preserves routing overrides for existing Fleet callers', async () => {
     const { env } = makeTestEnv();
     const req = request();
