@@ -8,6 +8,7 @@ import {
   prioritizeFleetRepairProviders,
 } from '../src/router/fleet-model-exclusions';
 import type { ModelCandidate } from '../src/types';
+import { IpRateLimitDO } from '../src/state/ip-rate-limit-do';
 
 function request(
   body: Record<string, unknown> = {},
@@ -220,6 +221,51 @@ describe('private Fleet gateway HTTP boundary', () => {
     });
     expect((await fetchAppHealthRequest(req, env, dispatch)).status).toBe(204);
     expect(dispatch).toHaveBeenCalledOnce();
+  });
+
+  it('isolates the App Health rate bucket from shared Fleet callers', async () => {
+    const { env } = makeTestEnv();
+    const buckets = new Map<string, IpRateLimitDO>();
+    const rateLimit = {
+      idFromName: (name: string) => name,
+      get: (name: string) => {
+        let bucket = buckets.get(name);
+        if (!bucket) {
+          const state = {
+            storage: { get: async () => undefined, put: async () => {}, setAlarm: async () => {} },
+          } as unknown as DurableObjectState;
+          bucket = new IpRateLimitDO(state);
+          buckets.set(name, bucket);
+        }
+        return {
+          fetch: (url: string, init: RequestInit) => bucket.fetch(new Request(url, init)),
+        };
+      },
+    } as unknown as DurableObjectNamespace;
+    const environment = {
+      ...env,
+      RATE_LIMIT_DO: rateLimit,
+      RATE_LIMIT_CONFIG_JSON: JSON.stringify({ capacity: 2, refillPerSecond: 0 }),
+    };
+    const dispatch = async (forwarded: Request) => app.fetch(forwarded, environment, makeCtx());
+    const sharedRequest = () => {
+      const req = request({ max_tokens: 8193 }, 'live');
+      req.headers.set('cf-connecting-ip', 'fleet:app-health');
+      return fetchFleetRequest(req, environment, dispatch);
+    };
+    expect((await sharedRequest()).status).toBe(400);
+    expect((await sharedRequest()).status).toBe(400);
+    expect((await sharedRequest()).status).toBe(429);
+    expect(
+      (
+        await fetchAppHealthRequest(
+          request({ max_tokens: 8193 }, 'app-health'),
+          environment,
+          dispatch
+        )
+      ).status
+    ).toBe(400);
+    expect([...buckets.keys()].sort()).toEqual(['fleet:app-health', 'fleet:live']);
   });
 
   it('preserves routing overrides for existing Fleet callers', async () => {

@@ -134,8 +134,10 @@ async function fetchGatewayRequest(
   headers.delete('x-api-key');
   headers.delete('content-length');
   headers.set('content-type', 'application/json');
-  // Preserve a forwarded visitor address; isolate addressless server jobs by project.
-  if (!headers.has('cf-connecting-ip')) headers.set('cf-connecting-ip', `fleet:${project}`);
+  // Preserve a forwarded visitor address, but reserve the App Health server-job bucket.
+  if (!headers.has('cf-connecting-ip') || headers.get('cf-connecting-ip') === 'fleet:app-health') {
+    headers.set('cf-connecting-ip', `fleet:${project}`);
+  }
   const forwarded = new Request(`https://fleet-gateway.internal${path}`, {
     method: 'POST',
     headers,
