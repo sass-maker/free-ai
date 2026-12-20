@@ -3243,7 +3243,7 @@ app.openapi(routingStatusRoute, async (c) => {
       stateMap.get(getModelKey(candidate.provider, candidate.model))
     )
   );
-  const automaticIds = new Set(automaticRegistry.map((candidate) => candidate.id));
+  const automaticCandidates = new Set(automaticRegistry);
   const routableRegistry = automaticRegistry.filter((candidate) =>
     providerQuotaAllowsCandidate(candidate, quotaStatuses)
   );
@@ -3252,17 +3252,17 @@ app.openapi(routingStatusRoute, async (c) => {
     now,
     evaluationMap,
   });
-  const selectedIds = new Set(selected.map((candidate) => candidate.id));
+  const selectedCandidates = new Set(selected);
   const fallbackCandidates = [
     ...selected,
-    ...automaticRegistry.filter((candidate) => !selectedIds.has(candidate.id)),
+    ...automaticRegistry.filter((candidate) => !selectedCandidates.has(candidate)),
   ];
   const providers: Record<string, RoutingProviderStats> = {};
 
   for (const candidate of registry) {
     const provider = providers[candidate.provider] ?? emptyProviderStats();
     provider.configured_models += 1;
-    if (!automaticIds.has(candidate.id)) {
+    if (!automaticCandidates.has(candidate)) {
       provider.manual_only_models += 1;
     }
     providers[candidate.provider] = provider;

@@ -304,5 +304,29 @@ describe('GET /v1/routing/status', () => {
       automatic_routing: false,
       success_rate: 0,
     });
+
+    const registry = getModelRegistry({ ...env, GEMINI_API_KEY: 'gemini-test-key' }).filter(
+      (candidate) =>
+        ['nvidia-nemotron-3-ultra-550b', 'gemini-3.5-flash-lite'].includes(candidate.id)
+    );
+    expect(registry).toHaveLength(2);
+    const sharedIdEnv = {
+      ...env,
+      GEMINI_API_KEY: 'gemini-test-key',
+      MODEL_REGISTRY_JSON: JSON.stringify(
+        registry.map((candidate) => ({ ...candidate, id: 'shared' }))
+      ),
+    };
+    const sharedId = await app.fetch(
+      new Request('https://gateway.test/v1/routing/status'),
+      sharedIdEnv,
+      makeCtx()
+    );
+    expect(sharedId.status).toBe(200);
+    expect(await sharedId.json()).toMatchObject({
+      summary: { manual_only_models: 1 },
+      providers: { nvidia: { manual_only_models: 1 }, gemini: { manual_only_models: 0 } },
+      fallback_order: [{ provider: 'gemini', id: 'shared' }],
+    });
   });
 });
