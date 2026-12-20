@@ -170,6 +170,9 @@ function reliabilityRank(state: ModelStateSnapshot | undefined): number {
 
   // Fast failures are not a better fallback than a slower model that succeeds.
   // Keep poor success evidence below transient degradation before tier preference.
+  // A fast rejection can outscore a slow partial success within the poor tier.
+  // Keep failed-only models eligible for recovery after peers with a success.
+  if (state.successRate === 0) return 4;
   if (state.successRate < 0.75) return 3;
   const degraded = state.shortRetriableFailures > 0 || state.avgLatencyMs > 5_000;
   return degraded ? 2 : 0;
@@ -263,7 +266,7 @@ function rankCandidates(
     if (a.reliabilityRank !== b.reliabilityRank) return a.reliabilityRank - b.reliabilityRank;
     // Within poor reliability, observed health matters more than tier preference.
     // Otherwise a zero-success preferred tier consumes the bounded retry budget.
-    if (a.reliabilityRank === 3 && a.score !== b.score) return b.score - a.score;
+    if (a.reliabilityRank >= 3 && a.score !== b.score) return b.score - a.score;
     if (a.tierIndex !== b.tierIndex) return a.tierIndex - b.tierIndex;
     return b.score - a.score;
   });

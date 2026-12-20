@@ -200,6 +200,37 @@ describe('chat automatic health rotation', () => {
       ]);
     }
   );
+  it.each([1, 22])(
+    'spends the retry on a slower working model before one with %i failures and no successes',
+    async (attempts) => {
+      mocks.registry = [
+        candidate('primary'),
+        candidate('fast-failure', 'cohere'),
+        candidate('slow', 'cohere'),
+        candidate('fallback', 'workers_ai'),
+      ];
+      mocks.call.mockRejectedValueOnce(
+        Object.assign(new Error('upstream unavailable'), { status: 500 })
+      );
+      const response = await request(0, [
+        health('primary'),
+        { ...health('fast-failure', 0, 'cohere'), attempts, avgLatencyMs: 126 },
+        { ...health('slow', 0.2, 'cohere'), avgLatencyMs: 14000 },
+        health('fallback', 1, 'workers_ai'),
+      ]);
+      expect(response.status).toBe(200);
+      expect(mocks.call.mock.calls.map(([input]) => input.model)).toEqual(['primary', 'slow']);
+    }
+  );
+  it('keeps a previously failing external model available before Workers AI', async () => {
+    mocks.registry = [candidate('recovering'), candidate('fallback', 'workers_ai')];
+    const response = await request(0, [
+      health('recovering', 0),
+      health('fallback', 1, 'workers_ai'),
+    ]);
+    expect(response.status).toBe(200);
+    expect(mocks.call.mock.calls.map(([input]) => input.model)).toEqual(['recovering']);
+  });
   it('never rotates Workers AI ahead of available external providers', async () => {
     mocks.registry = [candidate('healthy-a'), candidate('fallback', 'workers_ai')];
     const response = await request(1, [health('healthy-a'), health('fallback', 1, 'workers_ai')]);
