@@ -81,6 +81,7 @@ function isTerminalProviderFailure(attempt: AttemptRecord): boolean {
   return (
     !attempt.success &&
     !attempt.keyRetryPending &&
+    attempt.qualifiedProviderFailure === true &&
     (attempt.failureClass === 'usage_retriable' || attempt.failureClass === 'provider_fatal')
   );
 }
@@ -383,6 +384,7 @@ export class HealthStateDO {
         latencyMs: number;
         failureClass?: FailureClass;
         keyRetryPending?: boolean;
+        qualifiedProviderFailure?: boolean;
         malformed?: boolean;
         exhaustedUntil?: number;
         providerWide?: boolean;
@@ -399,6 +401,7 @@ export class HealthStateDO {
         latencyMs: body.latencyMs,
         failureClass: body.failureClass,
         keyRetryPending: body.keyRetryPending,
+        qualifiedProviderFailure: body.qualifiedProviderFailure,
         malformed: body.malformed,
       });
 

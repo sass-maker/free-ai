@@ -315,6 +315,23 @@ describe('chat automatic health rotation', () => {
     expect(probe.status).toBe(429);
     expect(mocks.call.mock.calls.map(([input]) => input.model)).toEqual([stalled]);
   });
+  it.each([
+    [new Error('unknown exception'), false],
+    [{ status: 400, message: '400 status code (no body)' }, false],
+    [{ status: 429, message: 'upstream rate limit' }, true],
+  ] as const)(
+    'records only qualified upstream evidence for model deferral: %s',
+    async (error, qualifiedProviderFailure) => {
+      const model = 'nvidia/nemotron-3-ultra-550b-a55b';
+      mocks.registry = [candidate(model, 'nvidia')];
+      mocks.call.mockRejectedValue(error);
+      const healthRecords: unknown[] = [];
+      await request(0, [], {}, { healthRecords });
+      expect(healthRecords).toMatchObject([
+        { key: `nvidia:${model}`, success: false, qualifiedProviderFailure },
+      ]);
+    }
+  );
   it('never rotates Workers AI ahead of available external providers', async () => {
     mocks.registry = [candidate('healthy-a'), candidate('fallback', 'workers_ai')];
     const response = await request(1, [health('healthy-a'), health('fallback', 1, 'workers_ai')]);

@@ -45,6 +45,7 @@ import {
   isUpstreamRegionFailure,
   isRetriableFailure,
   MalformedProviderOutputError,
+  qualifiesAsProviderFailure,
 } from './router/classify-error';
 import { evaluationWeight, parseEvaluationWeights } from './router/evaluation-weights';
 import {
@@ -536,6 +537,7 @@ const healthSchema = z.object({
       key: z.string(),
       attempts: z.number(),
       success_rate: z.number(),
+      recent_provider_failures: z.number().int().nonnegative().optional(),
       avg_latency_ms: z.number(),
       p90_latency_ms: z.number(),
       p99_latency_ms: z.number(),
@@ -1490,6 +1492,7 @@ async function handleChatProviderError(
       success: false,
       latencyMs: Date.now() - startedAt,
       failureClass,
+      qualifiedProviderFailure: qualifiesAsProviderFailure(error, failureClass),
       malformed: isMalformedProviderOutput(error),
       exhaustedUntil: quotaReset?.until,
       providerWide: quotaReset?.providerWide,
@@ -3395,6 +3398,7 @@ async function buildHealthResponse(env: Env): Promise<HealthResponse> {
       key: snapshot.key,
       attempts: snapshot.attempts,
       success_rate: snapshot.successRate,
+      recent_provider_failures: snapshot.recentProviderFailures,
       avg_latency_ms: snapshot.avgLatencyMs,
       p90_latency_ms: snapshot.p90LatencyMs,
       p99_latency_ms: snapshot.p99LatencyMs,

@@ -160,6 +160,9 @@ export interface AttemptRecord {
   // Keep the failed attempt visible, but wait for the alternate key before
   // penalizing availability of the entire pinned model.
   keyRetryPending?: boolean;
+  // Positive, prompt-free evidence from the upstream failure itself. Older
+  // observations without this marker cannot justify automatic deferral.
+  qualifiedProviderFailure?: boolean;
 }
 
 export interface GatewayMeta {

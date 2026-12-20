@@ -1,3 +1,4 @@
+import OpenAI from 'openai';
 import type { FailureClass } from '../types';
 
 export function getUpstreamStatus(error: unknown): number | undefined {
@@ -154,6 +155,28 @@ export function isProviderAccountFailure(error: unknown): boolean {
     status === 403 ||
     isCreditBalanceExhausted(error) ||
     isUpstreamKeyRejected(error)
+  );
+}
+
+function hasRetriableProviderEvidence(error: unknown, status: number | undefined): boolean {
+  return (
+    error instanceof OpenAI.APIConnectionTimeoutError ||
+    RETRIABLE_STATUSES.has(status ?? 0) ||
+    (status !== undefined && status >= 500 && status < 600)
+  );
+}
+
+/** Stronger evidence than retry classification for shared automatic model deferral. */
+export function qualifiesAsProviderFailure(error: unknown, failureClass: FailureClass): boolean {
+  const status = getUpstreamStatus(error);
+  if (failureClass === 'usage_retriable') return hasRetriableProviderEvidence(error, status);
+  if (failureClass !== 'provider_fatal' || isUpstreamRegionFailure(error)) return false;
+  return (
+    isProviderAccountFailure(error) ||
+    status === 404 ||
+    status === 410 ||
+    error instanceof MalformedProviderOutputError ||
+    (status === 400 && (error as { code?: unknown })?.code === 'json_validate_failed')
   );
 }
 

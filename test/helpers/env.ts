@@ -40,6 +40,7 @@ export interface FakeEnvOverrides {
   kv?: Map<string, string>;
   providerStats?: unknown[];
   healthSnapshots?: unknown[];
+  healthRecords?: unknown[];
   roundRobinOffset?: number;
   // Allow tests to simulate rate-limit denials
   rateLimitDeny?: boolean;
@@ -70,7 +71,7 @@ export function makeTestEnv(overrides: FakeEnvOverrides = {}) {
     list: vi.fn(async () => ({ keys: [] })),
   } as unknown as KVNamespace;
 
-  const HEALTH_DO = makeDoNamespace(async (path) => {
+  const HEALTH_DO = makeDoNamespace(async (path, init) => {
     if (path === '/lookup') {
       return Response.json({ snapshots: overrides.healthSnapshots ?? [] });
     }
@@ -84,6 +85,9 @@ export function makeTestEnv(overrides: FakeEnvOverrides = {}) {
       return Response.json({ offset: overrides.roundRobinOffset ?? 0 });
     }
     if (path === '/record') {
+      if (overrides.healthRecords && typeof init?.body === 'string') {
+        overrides.healthRecords.push(JSON.parse(init.body));
+      }
       return new Response(null, { status: 204 });
     }
     return new Response('not found', { status: 404 });

@@ -303,6 +303,11 @@ describe('GET /v1/routing/status', () => {
       automatic_routing: false,
       success_rate: 0,
     });
+    const health = await app.fetch(new Request('https://gateway.test/health'), env, makeCtx());
+    expect(health.status).toBe(200);
+    expect(await health.json()).toMatchObject({
+      models: [{ key: failedKey, recent_provider_failures: 33 }],
+    });
 
     const registry = getModelRegistry({ ...env, GEMINI_API_KEY: 'gemini-test-key' }).filter(
       (candidate) =>
