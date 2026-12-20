@@ -23,12 +23,37 @@ describe('classifyError', () => {
     [new SyntaxError('ambiguous parser failure'), false],
     [{ status: 400, message: 'invalid caller request' }, false],
     [{ status: 403, message: 'content filter refusal' }, false],
+    [{ status: 403, code: 'content_filter', message: 'Request blocked' }, false],
+    [
+      { status: 403, error: { code: 'content_policy_violation' }, message: 'Request blocked' },
+      false,
+    ],
     [{ status: 400, error: { status: 'FAILED_PRECONDITION' } }, false],
+    [
+      {
+        status: 400,
+        error: {
+          status: 'INVALID_ARGUMENT',
+          details: [{ fieldViolations: [{ field: 'parameters.properties.api_key_invalid' }] }],
+        },
+      },
+      false,
+    ],
+    [
+      {
+        status: 400,
+        error: { status: 'INVALID_ARGUMENT', details: [{ reason: 'API_KEY_INVALID' }] },
+      },
+      true,
+    ],
     [new OpenAI.APIUserAbortError(), false],
     [new OpenAI.APIConnectionTimeoutError(), true],
     [{ status: 429, message: 'rate limit' }, true],
     [{ status: 503, message: 'unavailable' }, true],
-    [{ status: 403, message: 'upstream account rejected' }, true],
+    [{ status: 403, message: 'upstream account rejected' }, false],
+    [{ status: 403, code: 'invalid_api_key', message: 'Request blocked' }, true],
+    [{ status: 402, message: 'Payment required' }, true],
+    [{ status: 402, message: 'Payment required: quota exhausted' }, true],
     [{ status: 404, message: 'model not available' }, true],
     [new MalformedProviderOutputError(), true],
     [{ status: 400, code: 'json_validate_failed', message: 'failed generation' }, true],

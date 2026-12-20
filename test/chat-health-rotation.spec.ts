@@ -318,6 +318,26 @@ describe('chat automatic health rotation', () => {
   it.each([
     [new Error('unknown exception'), false],
     [{ status: 400, message: '400 status code (no body)' }, false],
+    [{ status: 403, code: 'content_filter', message: 'Request blocked' }, false],
+    [
+      {
+        status: 400,
+        error: {
+          status: 'INVALID_ARGUMENT',
+          details: [{ fieldViolations: [{ field: 'parameters.properties.api_key_invalid' }] }],
+        },
+      },
+      false,
+    ],
+    [
+      {
+        status: 400,
+        error: { status: 'INVALID_ARGUMENT', details: [{ reason: 'API_KEY_INVALID' }] },
+      },
+      true,
+    ],
+    [{ status: 402, message: 'Payment required' }, true],
+    [{ status: 402, message: 'Payment required: quota exhausted' }, true],
     [{ status: 429, message: 'upstream rate limit' }, true],
   ] as const)(
     'records only qualified upstream evidence for model deferral: %s',

@@ -166,18 +166,79 @@ function hasRetriableProviderEvidence(error: unknown, status: number | undefined
   );
 }
 
-/** Stronger evidence than retry classification for shared automatic model deferral. */
-export function qualifiesAsProviderFailure(error: unknown, failureClass: FailureClass): boolean {
-  const status = getUpstreamStatus(error);
-  if (failureClass === 'usage_retriable') return hasRetriableProviderEvidence(error, status);
-  if (failureClass !== 'provider_fatal' || isUpstreamRegionFailure(error)) return false;
+const STRUCTURED_SAFETY_CODES = new Set([
+  'content_filter',
+  'content_policy_violation',
+  'safety',
+  'safety_refusal',
+]);
+const STRUCTURED_CREDENTIAL_CODES = new Set([
+  'invalid_api_key',
+  'api_key_invalid',
+  'api_key_expired',
+]);
+
+interface StructuredProviderError {
+  code?: unknown;
+  type?: unknown;
+  status?: unknown;
+  details?: unknown;
+  error?: StructuredProviderError;
+}
+
+function recognizedCode(value: unknown, codes: ReadonlySet<string>): boolean {
+  return typeof value === 'string' && codes.has(value.toLowerCase());
+}
+
+function hasStructuredCode(error: unknown, codes: ReadonlySet<string>): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const fields = error as StructuredProviderError;
+  return [
+    fields.code,
+    fields.type,
+    fields.error?.code,
+    fields.error?.type,
+    fields.error?.status,
+  ].some((value) => recognizedCode(value, codes));
+}
+
+function hasStructuredCredentialRejection(error: unknown): boolean {
+  if (hasStructuredCode(error, STRUCTURED_CREDENTIAL_CODES)) return true;
+  const details = (error as StructuredProviderError | undefined)?.error?.details;
   return (
-    isProviderAccountFailure(error) ||
+    Array.isArray(details) &&
+    details.some(
+      (detail) =>
+        detail !== null &&
+        typeof detail === 'object' &&
+        recognizedCode(detail.reason, STRUCTURED_CREDENTIAL_CODES)
+    )
+  );
+}
+
+function hasExplicitProviderRejection(error: unknown, status: number | undefined): boolean {
+  return (
+    status === 401 ||
+    status === 402 ||
     status === 404 ||
     status === 410 ||
+    ((status === 400 || status === 403) && hasStructuredCredentialRejection(error)) ||
     error instanceof MalformedProviderOutputError ||
     (status === 400 && (error as { code?: unknown })?.code === 'json_validate_failed')
   );
+}
+
+/** Stronger evidence than retry classification for shared automatic model deferral. */
+export function qualifiesAsProviderFailure(error: unknown, failureClass: FailureClass): boolean {
+  if (
+    failureClass === 'safety_refusal' ||
+    failureClass === 'input_nonretriable' ||
+    isUpstreamRegionFailure(error) ||
+    hasStructuredCode(error, STRUCTURED_SAFETY_CODES)
+  )
+    return false;
+  const status = getUpstreamStatus(error);
+  return hasRetriableProviderEvidence(error, status) || hasExplicitProviderRejection(error, status);
 }
 
 function isCreditBalanceExhausted(error: unknown): boolean {
