@@ -140,6 +140,8 @@ export interface ModelStateSnapshot {
   dailyUsed: number;
   dailyLimit: number | null;
   shortRetriableFailures: number;
+  // Qualified terminal upstream failures in the current routing history.
+  recentProviderFailures?: number;
 }
 
 export interface ModelEvaluationSnapshot {

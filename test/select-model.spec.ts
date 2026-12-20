@@ -331,8 +331,8 @@ describe('selectCandidates', () => {
     const flashKey = `${flash.provider}:${flash.model}`;
     const siblingKey = `${sibling.provider}:${sibling.model}`;
     const states = new Map([
-      [ultraKey, { ...snapshot(ultraKey, 0, 145), attempts: 33 }],
-      [flashKey, { ...snapshot(flashKey, 0, 11779), attempts: 13 }],
+      [ultraKey, { ...snapshot(ultraKey, 0, 145), attempts: 33, recentProviderFailures: 33 }],
+      [flashKey, { ...snapshot(flashKey, 0, 11779), attempts: 13, recentProviderFailures: 13 }],
       [siblingKey, snapshot(siblingKey, 0, 1188)],
     ]);
     const scoped = [ultra, flash, sibling];
@@ -348,10 +348,19 @@ describe('selectCandidates', () => {
       flash,
     ]);
 
-    states.set(ultraKey, { ...states.get(ultraKey)!, attempts: 9 });
+    states.set(ultraKey, { ...states.get(ultraKey)!, attempts: 9, recentProviderFailures: 9 });
     states.set(flashKey, { ...states.get(flashKey)!, successRate: 1 / 13 });
     expect(selectCandidates(scoped, states, options)).toEqual(expect.arrayContaining(scoped));
-    states.set(ultraKey, { ...states.get(ultraKey)!, attempts: 0, successRate: 0.5 });
+    states.set(ultraKey, {
+      ...states.get(ultraKey)!,
+      attempts: 0,
+      successRate: 0.5,
+      recentProviderFailures: 0,
+    });
+    expect(selectCandidates(scoped, states, options)).toContain(ultra);
+    states.set(ultraKey, { ...snapshot(ultraKey, 0, 145), attempts: 33 });
+    expect(selectCandidates(scoped, states, options)).toContain(ultra);
+    states.set(ultraKey, { ...states.get(ultraKey)!, recentProviderFailures: 0 });
     expect(selectCandidates(scoped, states, options)).toContain(ultra);
   });
 

@@ -98,6 +98,12 @@ function toSnapshot(
   const shortRetriableFailures = recent.filter(
     (item) => !item.success && !item.keyRetryPending && item.failureClass === 'usage_retriable'
   ).length;
+  const recentProviderFailures = history.filter(
+    (item) =>
+      !item.success &&
+      !item.keyRetryPending &&
+      (item.failureClass === 'usage_retriable' || item.failureClass === 'provider_fatal')
+  ).length;
 
   const dailyLimit = limitConfig?.requestsPerDay ?? null;
   const exhaustedUntil = Math.max(state.exhaustedUntil ?? 0, providerState?.exhaustedUntil ?? 0);
@@ -121,6 +127,7 @@ function toSnapshot(
     dailyUsed: state.dailyUsed,
     dailyLimit,
     shortRetriableFailures,
+    recentProviderFailures,
   };
 }
 

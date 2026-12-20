@@ -276,6 +276,7 @@ describe('GET /v1/routing/status', () => {
           dailyUsed: 0,
           dailyLimit: 300,
           shortRetriableFailures: 0,
+          recentProviderFailures: 33,
         },
       ],
     });

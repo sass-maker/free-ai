@@ -298,7 +298,12 @@ describe('chat automatic health rotation', () => {
     mocks.call.mockRejectedValue(Object.assign(new Error('upstream rate limit'), { status: 429 }));
     const snapshots = [
       health('primary'),
-      { ...health(stalled, 0, 'nvidia'), attempts: 33, avgLatencyMs: 145 },
+      {
+        ...health(stalled, 0, 'nvidia'),
+        attempts: 33,
+        avgLatencyMs: 145,
+        recentProviderFailures: 33,
+      },
     ];
     const response = await request(0, snapshots);
     expect(response.status).toBe(429);

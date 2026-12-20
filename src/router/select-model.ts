@@ -112,7 +112,7 @@ export function isAutomaticRoutingEligibleWithHealth(
     isAutomaticRoutingEligible(candidate) &&
     !(
       state &&
-      state.attempts >= MIN_RELIABILITY_OBSERVATIONS &&
+      (state.recentProviderFailures ?? 0) >= MIN_RELIABILITY_OBSERVATIONS &&
       state.successRate === 0 &&
       REPEATED_FAILURE_MODELS.has(`${candidate.provider}:${candidate.model}`)
     )
