@@ -77,6 +77,15 @@ function routingHistory(state: ModelState, now: number): ModelState['history'] {
   return state.history.filter((attempt) => attempt.ts > now - ROUTING_HISTORY_WINDOW_MS);
 }
 
+function isTerminalProviderFailure(attempt: AttemptRecord): boolean {
+  return (
+    !attempt.success &&
+    !attempt.keyRetryPending &&
+    attempt.qualifiedProviderFailure === true &&
+    (attempt.failureClass === 'usage_retriable' || attempt.failureClass === 'provider_fatal')
+  );
+}
+
 function toSnapshot(
   key: string,
   state: ModelState,
@@ -98,6 +107,7 @@ function toSnapshot(
   const shortRetriableFailures = recent.filter(
     (item) => !item.success && !item.keyRetryPending && item.failureClass === 'usage_retriable'
   ).length;
+  const recentProviderFailures = history.filter(isTerminalProviderFailure).length;
 
   const dailyLimit = limitConfig?.requestsPerDay ?? null;
   const exhaustedUntil = Math.max(state.exhaustedUntil ?? 0, providerState?.exhaustedUntil ?? 0);
@@ -121,6 +131,7 @@ function toSnapshot(
     dailyUsed: state.dailyUsed,
     dailyLimit,
     shortRetriableFailures,
+    recentProviderFailures,
   };
 }
 
@@ -373,6 +384,7 @@ export class HealthStateDO {
         latencyMs: number;
         failureClass?: FailureClass;
         keyRetryPending?: boolean;
+        qualifiedProviderFailure?: boolean;
         malformed?: boolean;
         exhaustedUntil?: number;
         providerWide?: boolean;
@@ -389,6 +401,7 @@ export class HealthStateDO {
         latencyMs: body.latencyMs,
         failureClass: body.failureClass,
         keyRetryPending: body.keyRetryPending,
+        qualifiedProviderFailure: body.qualifiedProviderFailure,
         malformed: body.malformed,
       });
 

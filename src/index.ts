@@ -24,7 +24,6 @@ import {
   getProviderLimits,
   getRateLimitConfig,
   getSttRegistry,
-  isAutomaticRoutingEligible,
   isOpenAIModelSelection,
   isWorkersAiEnabled,
 } from './config';
@@ -46,6 +45,7 @@ import {
   isUpstreamRegionFailure,
   isRetriableFailure,
   MalformedProviderOutputError,
+  qualifiesAsProviderFailure,
 } from './router/classify-error';
 import { evaluationWeight, parseEvaluationWeights } from './router/evaluation-weights';
 import {
@@ -86,6 +86,7 @@ import type { FallbackHop, RoutingOutcome } from './routing/ledger';
 import {
   deriveRequiredCapabilities,
   healthyRotationPoolSize,
+  isAutomaticRoutingEligibleWithHealth,
   selectCandidates,
 } from './router/select-model';
 import {
@@ -536,6 +537,7 @@ const healthSchema = z.object({
       key: z.string(),
       attempts: z.number(),
       success_rate: z.number(),
+      recent_provider_failures: z.number().int().nonnegative().optional(),
       avg_latency_ms: z.number(),
       p90_latency_ms: z.number(),
       p99_latency_ms: z.number(),
@@ -1490,6 +1492,7 @@ async function handleChatProviderError(
       success: false,
       latencyMs: Date.now() - startedAt,
       failureClass,
+      qualifiedProviderFailure: qualifiesAsProviderFailure(error, failureClass),
       malformed: isMalformedProviderOutput(error),
       exhaustedUntil: quotaReset?.until,
       providerWide: quotaReset?.providerWide,
@@ -1898,6 +1901,7 @@ async function runCandidateSelection(
         stream: normalized.stream,
         now,
         modelOverride: forcedModel,
+        explicitProvider: Boolean(getForcedTextProvider(c)),
         excludedKeys: forcedModel ? undefined : fleetModelExclusions(c.req.raw),
         requiredCapabilities,
         evaluationMap,
@@ -2975,7 +2979,7 @@ async function buildModelListResponse(env: Env): Promise<ModelListResponse> {
           evaluation_sample_count: evaluation?.sampleCount ?? 0,
           evaluated_at: evaluation?.evaluatedAt ?? null,
           enabled: candidate.enabled,
-          automatic_routing: isAutomaticRoutingEligible(candidate),
+          automatic_routing: isAutomaticRoutingEligibleWithHealth(candidate, snapshot),
         };
       })
     )
@@ -3236,7 +3240,13 @@ app.openapi(routingStatusRoute, async (c) => {
   const stateMap = await healthLookup(c.env, keys, lookupLimits, now);
   const evaluationMap = parseEvaluationWeights(c.env.MODEL_EVALUATIONS_JSON);
   const quotaStatuses = await getRoutingQuotaStatuses(c.env, registry);
-  const automaticRegistry = registry.filter(isAutomaticRoutingEligible);
+  const automaticRegistry = registry.filter((candidate) =>
+    isAutomaticRoutingEligibleWithHealth(
+      candidate,
+      stateMap.get(getModelKey(candidate.provider, candidate.model))
+    )
+  );
+  const automaticCandidates = new Set(automaticRegistry);
   const routableRegistry = automaticRegistry.filter((candidate) =>
     providerQuotaAllowsCandidate(candidate, quotaStatuses)
   );
@@ -3245,17 +3255,17 @@ app.openapi(routingStatusRoute, async (c) => {
     now,
     evaluationMap,
   });
-  const selectedIds = new Set(selected.map((candidate) => candidate.id));
+  const selectedCandidates = new Set(selected);
   const fallbackCandidates = [
     ...selected,
-    ...automaticRegistry.filter((candidate) => !selectedIds.has(candidate.id)),
+    ...automaticRegistry.filter((candidate) => !selectedCandidates.has(candidate)),
   ];
   const providers: Record<string, RoutingProviderStats> = {};
 
   for (const candidate of registry) {
     const provider = providers[candidate.provider] ?? emptyProviderStats();
     provider.configured_models += 1;
-    if (!isAutomaticRoutingEligible(candidate)) {
+    if (!automaticCandidates.has(candidate)) {
       provider.manual_only_models += 1;
     }
     providers[candidate.provider] = provider;
@@ -3388,6 +3398,7 @@ async function buildHealthResponse(env: Env): Promise<HealthResponse> {
       key: snapshot.key,
       attempts: snapshot.attempts,
       success_rate: snapshot.successRate,
+      recent_provider_failures: snapshot.recentProviderFailures,
       avg_latency_ms: snapshot.avgLatencyMs,
       p90_latency_ms: snapshot.p90LatencyMs,
       p99_latency_ms: snapshot.p99LatencyMs,

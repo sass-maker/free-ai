@@ -35,6 +35,7 @@ export async function healthRecord(
     latencyMs: number;
     failureClass?: FailureClass;
     keyRetryPending?: boolean;
+    qualifiedProviderFailure?: boolean;
     malformed?: boolean;
     exhaustedUntil?: number;
     providerWide?: boolean;

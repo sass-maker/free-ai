@@ -59,12 +59,96 @@ async function record(
     latencyMs: number;
     now: number;
     failureClass?: FailureClass;
+    keyRetryPending?: boolean;
+    qualifiedProviderFailure?: boolean;
   }
 ) {
   return health.fetch(post('/record', params));
 }
 
 describe('HealthStateDO coverage', () => {
+  it('counts only qualified terminal provider failures in the rolling routing history', async () => {
+    const { state } = makeState();
+    const health = new HealthStateDO(state, {});
+    const now = Date.UTC(2026, 11, 20, 12);
+    const key = 'nvidia:nvidia/nemotron-3-ultra-550b-a55b';
+    const attempts: Array<{
+      failureClass?: FailureClass;
+      keyRetryPending?: boolean;
+      qualifiedProviderFailure?: boolean;
+    }> = [
+      { failureClass: 'provider_fatal', qualifiedProviderFailure: true },
+      { failureClass: 'usage_retriable', qualifiedProviderFailure: true },
+      { failureClass: 'safety_refusal', qualifiedProviderFailure: true },
+      { failureClass: 'input_nonretriable', qualifiedProviderFailure: true },
+      { failureClass: 'usage_retriable', keyRetryPending: true, qualifiedProviderFailure: true },
+      { failureClass: 'provider_fatal', keyRetryPending: true, qualifiedProviderFailure: true },
+      {},
+      { failureClass: 'provider_fatal' },
+      { failureClass: 'provider_fatal', qualifiedProviderFailure: false },
+    ];
+    for (const [index, attempt] of attempts.entries()) {
+      await record(health, { key, success: false, latencyMs: 100, now: now + index, ...attempt });
+    }
+    const lookup = (at: number) =>
+      health.fetch(post('/lookup', { keys: [key], limits: {}, now: at }));
+    const current = await lookup(now + 10);
+    await expect(current.json()).resolves.toMatchObject({
+      snapshots: [{ attempts: 9, successRate: 0, recentProviderFailures: 2 }],
+    });
+    for (let index = 10; index < 20; index += 1) {
+      await record(health, {
+        key,
+        success: false,
+        latencyMs: 100,
+        now: now + index,
+        failureClass: 'provider_fatal',
+        qualifiedProviderFailure: false,
+      });
+    }
+    const ambiguous = await lookup(now + 20);
+    await expect(ambiguous.json()).resolves.toMatchObject({
+      snapshots: [{ attempts: 19, successRate: 0, recentProviderFailures: 2 }],
+    });
+    for (let index = 20; index < 27; index += 1) {
+      await record(health, {
+        key,
+        success: false,
+        latencyMs: 100,
+        now: now + index,
+        failureClass: 'usage_retriable',
+        qualifiedProviderFailure: true,
+      });
+    }
+    await record(health, {
+      key,
+      success: false,
+      latencyMs: 100,
+      now: now + 27,
+      failureClass: 'provider_fatal',
+    });
+    const nineQualified = await lookup(now + 28);
+    await expect(nineQualified.json()).resolves.toMatchObject({
+      snapshots: [{ recentProviderFailures: 9 }],
+    });
+    await record(health, {
+      key,
+      success: false,
+      latencyMs: 100,
+      now: now + 29,
+      failureClass: 'provider_fatal',
+      qualifiedProviderFailure: true,
+    });
+    const tenQualified = await lookup(now + 30);
+    await expect(tenQualified.json()).resolves.toMatchObject({
+      snapshots: [{ recentProviderFailures: 10 }],
+    });
+    const aged = await lookup(now + 24 * 60 * 60_000 + 30);
+    await expect(aged.json()).resolves.toMatchObject({
+      snapshots: [{ attempts: 0, successRate: 0.5, recentProviderFailures: 0 }],
+    });
+  });
+
   it('rejects unsupported methods and unknown POST routes', async () => {
     const { state } = makeState();
     const health = new HealthStateDO(state, {});

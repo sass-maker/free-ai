@@ -258,4 +258,110 @@ describe('GET /v1/routing/status', () => {
       manual_only_models: 3,
     });
   });
+
+  it('keeps recent failed-only production models available for manual recovery in the operators’ model list', async () => {
+    const failedKey = 'nvidia:nvidia/nemotron-3-ultra-550b-a55b';
+    const failedSnapshot = {
+      key: failedKey,
+      attempts: 33,
+      successRate: 0,
+      avgLatencyMs: 145,
+      p90LatencyMs: 246,
+      p99LatencyMs: 273,
+      cooldownUntil: 0,
+      headroom: 1,
+      dailyUsed: 0,
+      dailyLimit: 300,
+      shortRetriableFailures: 0,
+      recentProviderFailures: 33,
+    };
+    const { env } = makeTestEnv({
+      NVIDIA_API_KEY: 'nvidia-test-key',
+      healthSnapshots: [failedSnapshot],
+    });
+    const status = await app.fetch(
+      new Request('https://gateway.test/v1/routing/status'),
+      env,
+      makeCtx()
+    );
+    const result = (await status.json()) as {
+      providers: Record<string, { manual_only_models: number }>;
+      fallback_order: Array<{ id: string }>;
+    };
+    expect(status.status).toBe(200);
+    expect(result.providers.nvidia.manual_only_models).toBe(2);
+    expect(result.fallback_order.map((candidate) => candidate.id)).not.toContain(
+      'nvidia-nemotron-3-ultra-550b'
+    );
+    const models = await app.fetch(new Request('https://gateway.test/v1/models'), env, makeCtx());
+    const listing = (await models.json()) as { data: Array<{ id: string }> };
+    expect(models.status).toBe(200);
+    expect(
+      listing.data.find((candidate) => candidate.id === 'nvidia-nemotron-3-ultra-550b')
+    ).toMatchObject({
+      enabled: true,
+      automatic_routing: false,
+      success_rate: 0,
+    });
+    const health = await app.fetch(new Request('https://gateway.test/health'), env, makeCtx());
+    expect(health.status).toBe(200);
+    expect(await health.json()).toMatchObject({
+      models: [{ key: failedKey, recent_provider_failures: 33 }],
+    });
+
+    const registry = getModelRegistry({ ...env, GEMINI_API_KEY: 'gemini-test-key' }).filter(
+      (candidate) =>
+        ['nvidia-nemotron-3-ultra-550b', 'gemini-3.5-flash-lite'].includes(candidate.id)
+    );
+    expect(registry).toHaveLength(2);
+    const sharedIdEnv = {
+      ...env,
+      GEMINI_API_KEY: 'gemini-test-key',
+      MODEL_REGISTRY_JSON: JSON.stringify(
+        registry.map((candidate) => ({ ...candidate, id: 'shared' }))
+      ),
+    };
+    const sharedId = await app.fetch(
+      new Request('https://gateway.test/v1/routing/status'),
+      sharedIdEnv,
+      makeCtx()
+    );
+    expect(sharedId.status).toBe(200);
+    expect(await sharedId.json()).toMatchObject({
+      summary: { manual_only_models: 1 },
+      providers: { nvidia: { manual_only_models: 1 }, gemini: { manual_only_models: 0 } },
+      fallback_order: [{ provider: 'gemini', id: 'shared' }],
+    });
+
+    const { env: coolingEnv } = makeTestEnv({
+      NVIDIA_API_KEY: 'nvidia-test-key',
+      GEMINI_API_KEY: 'gemini-test-key',
+      healthSnapshots: [
+        {
+          ...failedSnapshot,
+          attempts: 2,
+          recentProviderFailures: 1,
+          successRate: 0.5,
+          cooldownUntil: Date.now() + 60_000,
+        },
+      ],
+    });
+    const cooling = await app.fetch(
+      new Request('https://gateway.test/v1/routing/status'),
+      {
+        ...coolingEnv,
+        MODEL_REGISTRY_JSON: sharedIdEnv.MODEL_REGISTRY_JSON,
+      },
+      makeCtx()
+    );
+    expect(cooling.status).toBe(200);
+    expect(await cooling.json()).toMatchObject({
+      summary: { manual_only_models: 0 },
+      providers: { nvidia: { manual_only_models: 0 }, gemini: { manual_only_models: 0 } },
+      fallback_order: [
+        { provider: 'gemini', id: 'shared' },
+        { provider: 'nvidia', id: 'shared', status: 'cooldown' },
+      ],
+    });
+  });
 });

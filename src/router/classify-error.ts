@@ -1,3 +1,4 @@
+import OpenAI from 'openai';
 import type { FailureClass } from '../types';
 
 export function getUpstreamStatus(error: unknown): number | undefined {
@@ -155,6 +156,94 @@ export function isProviderAccountFailure(error: unknown): boolean {
     isCreditBalanceExhausted(error) ||
     isUpstreamKeyRejected(error)
   );
+}
+
+function hasRetriableProviderEvidence(error: unknown, status: number | undefined): boolean {
+  return (
+    error instanceof OpenAI.APIConnectionTimeoutError ||
+    RETRIABLE_STATUSES.has(status ?? 0) ||
+    (status !== undefined && status >= 500 && status < 600)
+  );
+}
+
+const STRUCTURED_SAFETY_CODES = new Set([
+  'content_filter',
+  'content_policy_violation',
+  'safety',
+  'safety_refusal',
+]);
+const STRUCTURED_CREDENTIAL_CODES = new Set([
+  'invalid_api_key',
+  'api_key_invalid',
+  'api_key_expired',
+]);
+
+interface StructuredProviderError {
+  code?: unknown;
+  type?: unknown;
+  status?: unknown;
+  details?: unknown;
+  error?: StructuredProviderError;
+}
+
+function recognizedCode(value: unknown, codes: ReadonlySet<string>): boolean {
+  return typeof value === 'string' && codes.has(value.toLowerCase());
+}
+
+function hasStructuredDetailCode(details: unknown, codes: ReadonlySet<string>): boolean {
+  return (
+    Array.isArray(details) &&
+    details.some(
+      (detail) =>
+        detail !== null &&
+        typeof detail === 'object' &&
+        (recognizedCode(detail.code, codes) || recognizedCode(detail.reason, codes))
+    )
+  );
+}
+
+function hasStructuredCode(error: unknown, codes: ReadonlySet<string>): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const fields = error as StructuredProviderError;
+  return (
+    [
+      fields.code,
+      fields.type,
+      fields.status,
+      fields.error?.code,
+      fields.error?.type,
+      fields.error?.status,
+    ].some((value) => recognizedCode(value, codes)) ||
+    hasStructuredDetailCode(fields.details, codes) ||
+    hasStructuredDetailCode(fields.error?.details, codes)
+  );
+}
+
+function hasExplicitProviderRejection(error: unknown, status: number | undefined): boolean {
+  return (
+    status === 401 ||
+    status === 402 ||
+    status === 404 ||
+    status === 410 ||
+    ((status === 400 || status === 403) && hasStructuredCode(error, STRUCTURED_CREDENTIAL_CODES)) ||
+    error instanceof MalformedProviderOutputError ||
+    (status === 400 && (error as { code?: unknown })?.code === 'json_validate_failed')
+  );
+}
+
+/** Stronger evidence than retry classification for shared automatic model deferral. */
+export function qualifiesAsProviderFailure(error: unknown, failureClass: FailureClass): boolean {
+  // Keep existing input admission: do not reinterpret a caller-classified
+  // failure just to obtain stronger shared routing evidence.
+  if (
+    failureClass === 'safety_refusal' ||
+    failureClass === 'input_nonretriable' ||
+    isUpstreamRegionFailure(error) ||
+    hasStructuredCode(error, STRUCTURED_SAFETY_CODES)
+  )
+    return false;
+  const status = getUpstreamStatus(error);
+  return hasRetriableProviderEvidence(error, status) || hasExplicitProviderRejection(error, status);
 }
 
 function isCreditBalanceExhausted(error: unknown): boolean {

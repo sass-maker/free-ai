@@ -12,9 +12,92 @@ import {
   isUpstreamKeyRejected,
   isUpstreamRegionFailure,
   MalformedProviderOutputError,
+  qualifiesAsProviderFailure,
 } from '../src/router/classify-error';
 
 describe('classifyError', () => {
+  it.each([
+    [new Error('unknown exception'), false],
+    [{ status: 400, message: '400 status code (no body)' }, false],
+    [new Error('timeout marker with no transport provenance'), false],
+    [new SyntaxError('ambiguous parser failure'), false],
+    [{ status: 400, message: 'invalid caller request' }, false],
+    [{ status: 403, message: 'content filter refusal' }, false],
+    [{ status: 403, code: 'content_filter', message: 'Request blocked' }, false],
+    [{ status: 429, code: 'content_filter', message: 'Request blocked' }, false],
+    [
+      { status: 429, error: { details: [{ code: 'content_filter' }] }, message: 'Request blocked' },
+      false,
+    ],
+    [
+      {
+        status: 402,
+        error: { details: [{ reason: 'CONTENT_POLICY_VIOLATION' }] },
+        message: 'Request blocked',
+      },
+      false,
+    ],
+    [
+      { status: 403, error: { code: 'content_policy_violation' }, message: 'Request blocked' },
+      false,
+    ],
+    [{ status: 400, error: { status: 'FAILED_PRECONDITION' } }, false],
+    [{ status: 400, code: 'invalid_api_key', message: 'Request blocked' }, false],
+    [
+      {
+        status: 400,
+        error: { details: [{ reason: 'API_KEY_EXPIRED' }] },
+        message: 'Request blocked',
+      },
+      false,
+    ],
+    [
+      {
+        status: 400,
+        error: { details: [{ code: 'API_KEY_INVALID' }] },
+        message: 'Request blocked',
+      },
+      true,
+    ],
+    [
+      {
+        status: 403,
+        error: { details: [{ code: 'API_KEY_INVALID' }] },
+        message: 'Request blocked',
+      },
+      true,
+    ],
+    [
+      {
+        status: 400,
+        error: {
+          status: 'INVALID_ARGUMENT',
+          details: [{ fieldViolations: [{ field: 'parameters.properties.api_key_invalid' }] }],
+        },
+      },
+      false,
+    ],
+    [
+      {
+        status: 400,
+        error: { status: 'INVALID_ARGUMENT', details: [{ reason: 'API_KEY_INVALID' }] },
+      },
+      true,
+    ],
+    [new OpenAI.APIUserAbortError(), false],
+    [new OpenAI.APIConnectionTimeoutError(), true],
+    [{ status: 429, message: 'rate limit' }, true],
+    [{ status: 503, message: 'unavailable' }, true],
+    [{ status: 403, message: 'upstream account rejected' }, false],
+    [{ status: 403, code: 'invalid_api_key', message: 'Request blocked' }, true],
+    [{ status: 402, message: 'Payment required' }, true],
+    [{ status: 402, message: 'Payment required: quota exhausted' }, true],
+    [{ status: 404, message: 'model not available' }, true],
+    [new MalformedProviderOutputError(), true],
+    [{ status: 400, code: 'json_validate_failed', message: 'failed generation' }, true],
+  ] as const)('uses only explicit upstream evidence for deferral: %s', (error, expected) => {
+    expect(qualifiesAsProviderFailure(error, classifyError(error))).toBe(expected);
+  });
   it('recognizes the installed SDK timeout without retrying user cancellation', () => {
     expect(classifyError(new OpenAI.APIConnectionTimeoutError())).toBe('usage_retriable');
     expect(classifyError(new OpenAI.APIUserAbortError())).toBe('provider_fatal');

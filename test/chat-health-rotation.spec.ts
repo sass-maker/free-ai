@@ -292,6 +292,95 @@ describe('chat automatic health rotation', () => {
     expect(response.status).toBe(200);
     expect(mocks.call.mock.calls.map(([input]) => input.model)).toEqual(['recovering']);
   });
+  it('does not spend the second automatic attempt on a repeatedly failing NVIDIA model', async () => {
+    const stalled = 'nvidia/nemotron-3-ultra-550b-a55b';
+    mocks.registry = [candidate('primary'), candidate(stalled, 'nvidia')];
+    mocks.call.mockRejectedValue(Object.assign(new Error('upstream rate limit'), { status: 429 }));
+    const snapshots = [
+      health('primary'),
+      {
+        ...health(stalled, 0, 'nvidia'),
+        attempts: 33,
+        avgLatencyMs: 145,
+        recentProviderFailures: 33,
+      },
+    ];
+    const response = await request(0, snapshots);
+    expect(response.status).toBe(429);
+    expect(mocks.call.mock.calls.map(([input]) => input.model)).toEqual(['primary']);
+    expect(await response.json()).toMatchObject({ error: { attempts: 1, upstream_status: 429 } });
+
+    mocks.call.mockClear();
+    const probe = await request(0, snapshots, { 'x-gateway-force-provider': 'nvidia' });
+    expect(probe.status).toBe(429);
+    expect(mocks.call.mock.calls.map(([input]) => input.model)).toEqual([stalled]);
+  });
+  it.each([
+    [new Error('unknown exception'), false],
+    [{ status: 400, message: '400 status code (no body)' }, false],
+    [{ status: 403, code: 'content_filter', message: 'Request blocked' }, false],
+    [{ status: 429, code: 'content_filter', message: 'Request blocked' }, false],
+    [
+      { status: 429, error: { details: [{ code: 'content_filter' }] }, message: 'Request blocked' },
+      false,
+    ],
+    [
+      {
+        status: 402,
+        error: { details: [{ reason: 'CONTENT_POLICY_VIOLATION' }] },
+        message: 'Request blocked',
+      },
+      false,
+    ],
+    [
+      {
+        status: 400,
+        error: { details: [{ code: 'API_KEY_INVALID' }] },
+        message: 'Request blocked',
+      },
+      true,
+    ],
+    [
+      {
+        status: 403,
+        error: { details: [{ code: 'API_KEY_INVALID' }] },
+        message: 'Request blocked',
+      },
+      true,
+    ],
+    [
+      {
+        status: 400,
+        error: {
+          status: 'INVALID_ARGUMENT',
+          details: [{ fieldViolations: [{ field: 'parameters.properties.api_key_invalid' }] }],
+        },
+      },
+      false,
+    ],
+    [
+      {
+        status: 400,
+        error: { status: 'INVALID_ARGUMENT', details: [{ reason: 'API_KEY_INVALID' }] },
+      },
+      true,
+    ],
+    [{ status: 402, message: 'Payment required' }, true],
+    [{ status: 402, message: 'Payment required: quota exhausted' }, true],
+    [{ status: 429, message: 'upstream rate limit' }, true],
+  ] as const)(
+    'records only qualified upstream evidence for model deferral: %s',
+    async (error, qualifiedProviderFailure) => {
+      const model = 'nvidia/nemotron-3-ultra-550b-a55b';
+      mocks.registry = [candidate(model, 'nvidia')];
+      mocks.call.mockRejectedValue(error);
+      const healthRecords: unknown[] = [];
+      await request(0, [], {}, { healthRecords });
+      expect(healthRecords).toMatchObject([
+        { key: `nvidia:${model}`, success: false, qualifiedProviderFailure },
+      ]);
+    }
+  );
   it('never rotates Workers AI ahead of available external providers', async () => {
     mocks.registry = [candidate('healthy-a'), candidate('fallback', 'workers_ai')];
     const response = await request(1, [health('healthy-a'), health('fallback', 1, 'workers_ai')]);
