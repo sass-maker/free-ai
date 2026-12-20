@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import app from '../src/index';
 import type { ModelCandidate } from '../src/types';
-import { makeCtx, makeTestEnv } from './helpers/env';
+import { makeCtx, makeTestEnv, type FakeEnvOverrides } from './helpers/env';
 
 const mocks = vi.hoisted(() => ({ registry: [] as ModelCandidate[], call: vi.fn() }));
 vi.mock('../src/config', async (original) => ({
@@ -16,13 +16,15 @@ vi.mock('../src/providers', async (original) => {
       ...(actual.providerCallers as object),
       groq: mocks.call,
       cohere: mocks.call,
+      nvidia: mocks.call,
+      openrouter: mocks.call,
       workers_ai: mocks.call,
     },
   };
 });
 function candidate(
   model: string,
-  provider: 'groq' | 'cohere' | 'workers_ai' = 'groq'
+  provider: 'groq' | 'cohere' | 'nvidia' | 'openrouter' | 'workers_ai' = 'groq'
 ): ModelCandidate {
   return {
     id: model,
@@ -56,11 +58,17 @@ function health(model: string, successRate = 1, provider = 'groq') {
     shortRetriableFailures: 0,
   };
 }
-async function request(offset: number, snapshots: unknown[], headers: Record<string, string> = {}) {
+async function request(
+  offset: number,
+  snapshots: unknown[],
+  headers: Record<string, string> = {},
+  envOverrides: FakeEnvOverrides = {}
+) {
   const { env } = makeTestEnv({
     GROQ_API_KEY: 'synthetic',
     healthSnapshots: snapshots,
     roundRobinOffset: offset,
+    ...envOverrides,
   });
   return app.fetch(
     new Request('https://gateway.test/v1/chat/completions', {
@@ -152,6 +160,59 @@ describe('chat automatic health rotation', () => {
     mocks.registry = [candidate('healthy-a'), candidate('healthy-b')];
     await request(1, [health('healthy-a'), health('healthy-b')]);
     expect(mocks.call.mock.calls[0][0].model).toBe('healthy-b');
+  });
+  it('uses one fast measured-success attempt before unmeasured peers consume both retries', async () => {
+    const unknownNvidia = candidate('nvidia/nemotron-3.5-lightning-30b-a3b', 'nvidia');
+    const unknownRouter = candidate('google/gemma-4-26b-a4b-it:free', 'openrouter');
+    const known = candidate('openai/gpt-oss-20b');
+    mocks.registry = [unknownNvidia, unknownRouter, known, candidate('fallback', 'workers_ai')];
+    const accepted = mocks.call.getMockImplementation()!;
+    mocks.call.mockImplementation(async (input) => {
+      if (input.model !== known.model) {
+        throw Object.assign(new Error('upstream unavailable'), { status: 500 });
+      }
+      return accepted(input);
+    });
+    const response = await request(
+      0,
+      [
+        { ...health(unknownNvidia.model, 0.5, 'nvidia'), attempts: 0, avgLatencyMs: 1500 },
+        { ...health(unknownRouter.model, 0.5, 'openrouter'), attempts: 0, avgLatencyMs: 1500 },
+        {
+          ...health(known.model, 0.85),
+          attempts: 100,
+          avgLatencyMs: 950,
+          p90LatencyMs: 1436,
+          shortRetriableFailures: 1,
+        },
+        health('fallback', 1, 'workers_ai'),
+      ],
+      {},
+      {
+        NVIDIA_API_KEY: 'synthetic',
+        OPENROUTER_API_KEY: 'synthetic',
+        kv: new Map([
+          [
+            'provider-quota:v2:openrouter',
+            JSON.stringify({
+              provider: 'openrouter',
+              status: 'ok',
+              source: 'openrouter_key',
+              checkedAt: new Date().toISOString(),
+              limitRemaining: 0,
+              freeDailyRemaining: 48,
+            }),
+          ],
+        ]),
+      }
+    );
+    expect({
+      status: response.status,
+      attemptedModels: mocks.call.mock.calls.map(([input]) => input.model),
+    }).toEqual({ status: 200, attemptedModels: [known.model] });
+    expect(await response.json()).toMatchObject({
+      choices: [{ message: { content: '{"ok":true}' } }],
+    });
   });
   it('preserves ordering when no healthy history exists', async () => {
     mocks.registry = [candidate('unmeasured-a'), candidate('unmeasured-b')];

@@ -86,6 +86,68 @@ describe('GET /v1/routing/status', () => {
     expect(body.providers[healthyCandidate.provider]?.best_model).toBeTruthy();
   });
 
+  it('prioritizes fast measured recovery before unmeasured models and labels unknown evidence honestly', async () => {
+    const keys = { GROQ_API_KEY: 'synthetic', NVIDIA_API_KEY: 'synthetic' };
+    const { env: base } = makeTestEnv(keys);
+    const registry = getModelRegistry(base);
+    const fast = registry.find((row) => row.id === 'groq-gpt-oss-20b')!;
+    const unknown = registry.find((row) => row.id === 'nvidia-nemotron-3-5-lightning-30b')!;
+    const cooldown = registry.find((row) => row.id === 'nvidia-nemotron-3-ultra-550b')!;
+    const snapshot = {
+      attempts: 0,
+      successRate: 0.5,
+      avgLatencyMs: 1500,
+      p90LatencyMs: 1500,
+      p99LatencyMs: 1500,
+      cooldownUntil: 0,
+      headroom: 1,
+      dailyUsed: 0,
+      dailyLimit: 500,
+      shortRetriableFailures: 0,
+    };
+    const { env } = makeTestEnv({
+      ...keys,
+      healthSnapshots: [
+        { ...snapshot, key: getModelKey(unknown.provider, unknown.model) },
+        {
+          ...snapshot,
+          key: getModelKey(cooldown.provider, cooldown.model),
+          cooldownUntil: Date.now() + 60000,
+        },
+        {
+          ...snapshot,
+          key: getModelKey(fast.provider, fast.model),
+          attempts: 100,
+          successRate: 0.85,
+          avgLatencyMs: 950,
+          p90LatencyMs: 1436,
+          shortRetriableFailures: 1,
+        },
+      ],
+    });
+    const response = await app.fetch(
+      new Request('https://gateway.test/v1/routing/status'),
+      env,
+      makeCtx()
+    );
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      fallback_order: Array<{ id: string; status: string; reasons: string[] }>;
+    };
+    expect(body.fallback_order[0].id).toBe(fast.id);
+    expect(body.fallback_order.find((row) => row.id === fast.id)).toMatchObject({
+      status: 'degraded',
+      reasons: ['recent_retriable_failures'],
+    });
+    expect(body.fallback_order.find((row) => row.id === unknown.id)).toMatchObject({
+      status: 'degraded',
+      reasons: ['no_health_data_yet'],
+    });
+    expect(body.fallback_order.find((row) => row.id === cooldown.id)).toMatchObject({
+      status: 'cooldown',
+      reasons: ['in_cooldown', 'no_health_data_yet'],
+    });
+  });
   it('reports persisted daily exhaustion after routable candidates', async () => {
     const { env: base } = makeTestEnv({ GROQ_API_KEY: 'synthetic' });
     const groq = getModelRegistry(base).find((c) => c.provider === 'groq');

@@ -165,17 +165,16 @@ function fallbackRank(candidate: ModelCandidate, options: SelectOptions): number
 
 function reliabilityRank(state: ModelStateSnapshot | undefined): number {
   if (!state || state.attempts === 0) {
-    return 1;
+    return 2;
   }
 
-  // Fast failures are not a better fallback than a slower model that succeeds.
-  // Keep poor success evidence below transient degradation before tier preference.
-  // A fast rejection can outscore a slow partial success within the poor tier.
-  // Keep failed-only models eligible for recovery after peers with a success.
-  if (state.successRate === 0) return 4;
-  if (state.successRate < 0.75) return 3;
-  const degraded = state.shortRetriableFailures > 0 || state.avgLatencyMs > 5_000;
-  return degraded ? 2 : 0;
+  // Fast measured-success peers remain preferable to unmeasured recovery
+  // after a transient retry. Unmeasured peers can still precede slow or poor
+  // observed outcomes, and failed-only models remain eligible for recovery.
+  if (state.successRate === 0) return 5;
+  if (state.successRate < 0.75) return 4;
+  if (state.avgLatencyMs > 5_000) return 3;
+  return state.shortRetriableFailures > 0 ? 1 : 0;
 }
 
 /** Load balance only healthy external peers; later fallback ranks stay ordered. */
@@ -266,7 +265,7 @@ function rankCandidates(
     if (a.reliabilityRank !== b.reliabilityRank) return a.reliabilityRank - b.reliabilityRank;
     // Within poor reliability, observed health matters more than tier preference.
     // Otherwise a zero-success preferred tier consumes the bounded retry budget.
-    if (a.reliabilityRank >= 3 && a.score !== b.score) return b.score - a.score;
+    if (a.reliabilityRank >= 4 && a.score !== b.score) return b.score - a.score;
     if (a.tierIndex !== b.tierIndex) return a.tierIndex - b.tierIndex;
     return b.score - a.score;
   });

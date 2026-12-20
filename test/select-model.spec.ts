@@ -163,6 +163,36 @@ describe('selectCandidates', () => {
     ]);
   });
 
+  it('keeps unmeasured recovery ahead of slow and poor evidence after fast measured peers', () => {
+    const fast = { ...registry[0], id: 'fast', model: 'fast' };
+    const unmeasured = { ...registry[0], id: 'unknown', model: 'unknown' };
+    const slow = { ...registry[1], id: 'slow', model: 'slow' };
+    const poor = { ...registry[1], id: 'poor', model: 'poor' };
+    const failed = { ...registry[1], id: 'failed', model: 'failed' };
+    const candidates = [unmeasured, slow, poor, failed, fast, registry[2]];
+    const states = new Map([
+      ['groq:unknown', { ...snapshot('groq:unknown', 0.5, 1500), attempts: 0 }],
+      ['groq:fast', { ...snapshot('groq:fast', 0.85, 950), shortRetriableFailures: 1 }],
+      ['gemini:slow', snapshot('gemini:slow', 0.98, 5065)],
+      ['gemini:poor', snapshot('gemini:poor', 0.74, 100)],
+      ['gemini:failed', snapshot('gemini:failed', 0, 100)],
+      ['workers_ai:model-c', snapshot('workers_ai:model-c', 1, 100)],
+    ]);
+    const options = { stream: false, now: Date.now() };
+    expect(selectCandidates(candidates, states, options).map(({ id }) => id)).toEqual([
+      'fast',
+      'unknown',
+      'slow',
+      'poor',
+      'failed',
+      'c',
+    ]);
+    expect(selectCandidates(candidates, states, { ...options, modelOverride: 'unknown' })).toEqual([
+      unmeasured,
+    ]);
+    states.set('groq:fast', { ...states.get('groq:fast')!, cooldownUntil: options.now + 60000 });
+    expect(selectCandidates(candidates, states, options)[0]).toBe(unmeasured);
+  });
   it('filters out non-streaming candidates for stream requests', () => {
     const selected = selectCandidates(registry, new Map(), {
       min_reasoning_level: 'medium',

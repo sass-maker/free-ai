@@ -3103,6 +3103,10 @@ function routingReasons(
   if (status === 'exhausted') {
     reasons.push('daily_headroom_exhausted');
   }
+  if (snapshot.attempts === 0) {
+    reasons.push('no_health_data_yet');
+    return reasons;
+  }
   if (snapshot.successRate < 0.75) {
     reasons.push('low_success_rate');
   }
