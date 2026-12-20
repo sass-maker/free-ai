@@ -319,6 +319,35 @@ describe('chat automatic health rotation', () => {
     [new Error('unknown exception'), false],
     [{ status: 400, message: '400 status code (no body)' }, false],
     [{ status: 403, code: 'content_filter', message: 'Request blocked' }, false],
+    [{ status: 429, code: 'content_filter', message: 'Request blocked' }, false],
+    [
+      { status: 429, error: { details: [{ code: 'content_filter' }] }, message: 'Request blocked' },
+      false,
+    ],
+    [
+      {
+        status: 402,
+        error: { details: [{ reason: 'CONTENT_POLICY_VIOLATION' }] },
+        message: 'Request blocked',
+      },
+      false,
+    ],
+    [
+      {
+        status: 400,
+        error: { details: [{ code: 'API_KEY_INVALID' }] },
+        message: 'Request blocked',
+      },
+      true,
+    ],
+    [
+      {
+        status: 403,
+        error: { details: [{ code: 'API_KEY_INVALID' }] },
+        message: 'Request blocked',
+      },
+      true,
+    ],
     [
       {
         status: 400,

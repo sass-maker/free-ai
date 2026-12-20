@@ -24,11 +24,49 @@ describe('classifyError', () => {
     [{ status: 400, message: 'invalid caller request' }, false],
     [{ status: 403, message: 'content filter refusal' }, false],
     [{ status: 403, code: 'content_filter', message: 'Request blocked' }, false],
+    [{ status: 429, code: 'content_filter', message: 'Request blocked' }, false],
+    [
+      { status: 429, error: { details: [{ code: 'content_filter' }] }, message: 'Request blocked' },
+      false,
+    ],
+    [
+      {
+        status: 402,
+        error: { details: [{ reason: 'CONTENT_POLICY_VIOLATION' }] },
+        message: 'Request blocked',
+      },
+      false,
+    ],
     [
       { status: 403, error: { code: 'content_policy_violation' }, message: 'Request blocked' },
       false,
     ],
     [{ status: 400, error: { status: 'FAILED_PRECONDITION' } }, false],
+    [{ status: 400, code: 'invalid_api_key', message: 'Request blocked' }, false],
+    [
+      {
+        status: 400,
+        error: { details: [{ reason: 'API_KEY_EXPIRED' }] },
+        message: 'Request blocked',
+      },
+      false,
+    ],
+    [
+      {
+        status: 400,
+        error: { details: [{ code: 'API_KEY_INVALID' }] },
+        message: 'Request blocked',
+      },
+      true,
+    ],
+    [
+      {
+        status: 403,
+        error: { details: [{ code: 'API_KEY_INVALID' }] },
+        message: 'Request blocked',
+      },
+      true,
+    ],
     [
       {
         status: 400,

@@ -190,29 +190,32 @@ function recognizedCode(value: unknown, codes: ReadonlySet<string>): boolean {
   return typeof value === 'string' && codes.has(value.toLowerCase());
 }
 
-function hasStructuredCode(error: unknown, codes: ReadonlySet<string>): boolean {
-  if (!error || typeof error !== 'object') return false;
-  const fields = error as StructuredProviderError;
-  return [
-    fields.code,
-    fields.type,
-    fields.error?.code,
-    fields.error?.type,
-    fields.error?.status,
-  ].some((value) => recognizedCode(value, codes));
-}
-
-function hasStructuredCredentialRejection(error: unknown): boolean {
-  if (hasStructuredCode(error, STRUCTURED_CREDENTIAL_CODES)) return true;
-  const details = (error as StructuredProviderError | undefined)?.error?.details;
+function hasStructuredDetailCode(details: unknown, codes: ReadonlySet<string>): boolean {
   return (
     Array.isArray(details) &&
     details.some(
       (detail) =>
         detail !== null &&
         typeof detail === 'object' &&
-        recognizedCode(detail.reason, STRUCTURED_CREDENTIAL_CODES)
+        (recognizedCode(detail.code, codes) || recognizedCode(detail.reason, codes))
     )
+  );
+}
+
+function hasStructuredCode(error: unknown, codes: ReadonlySet<string>): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const fields = error as StructuredProviderError;
+  return (
+    [
+      fields.code,
+      fields.type,
+      fields.status,
+      fields.error?.code,
+      fields.error?.type,
+      fields.error?.status,
+    ].some((value) => recognizedCode(value, codes)) ||
+    hasStructuredDetailCode(fields.details, codes) ||
+    hasStructuredDetailCode(fields.error?.details, codes)
   );
 }
 
@@ -222,7 +225,7 @@ function hasExplicitProviderRejection(error: unknown, status: number | undefined
     status === 402 ||
     status === 404 ||
     status === 410 ||
-    ((status === 400 || status === 403) && hasStructuredCredentialRejection(error)) ||
+    ((status === 400 || status === 403) && hasStructuredCode(error, STRUCTURED_CREDENTIAL_CODES)) ||
     error instanceof MalformedProviderOutputError ||
     (status === 400 && (error as { code?: unknown })?.code === 'json_validate_failed')
   );
@@ -230,6 +233,8 @@ function hasExplicitProviderRejection(error: unknown, status: number | undefined
 
 /** Stronger evidence than retry classification for shared automatic model deferral. */
 export function qualifiesAsProviderFailure(error: unknown, failureClass: FailureClass): boolean {
+  // Keep existing input admission: do not reinterpret a caller-classified
+  // failure just to obtain stronger shared routing evidence.
   if (
     failureClass === 'safety_refusal' ||
     failureClass === 'input_nonretriable' ||
