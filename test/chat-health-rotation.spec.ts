@@ -292,6 +292,24 @@ describe('chat automatic health rotation', () => {
     expect(response.status).toBe(200);
     expect(mocks.call.mock.calls.map(([input]) => input.model)).toEqual(['recovering']);
   });
+  it('does not spend the second automatic attempt on a repeatedly failing NVIDIA model', async () => {
+    const stalled = 'nvidia/nemotron-3-ultra-550b-a55b';
+    mocks.registry = [candidate('primary'), candidate(stalled, 'nvidia')];
+    mocks.call.mockRejectedValue(Object.assign(new Error('upstream rate limit'), { status: 429 }));
+    const snapshots = [
+      health('primary'),
+      { ...health(stalled, 0, 'nvidia'), attempts: 33, avgLatencyMs: 145 },
+    ];
+    const response = await request(0, snapshots);
+    expect(response.status).toBe(429);
+    expect(mocks.call.mock.calls.map(([input]) => input.model)).toEqual(['primary']);
+    expect(await response.json()).toMatchObject({ error: { attempts: 1, upstream_status: 429 } });
+
+    mocks.call.mockClear();
+    const probe = await request(0, snapshots, { 'x-gateway-force-provider': 'nvidia' });
+    expect(probe.status).toBe(429);
+    expect(mocks.call.mock.calls.map(([input]) => input.model)).toEqual([stalled]);
+  });
   it('never rotates Workers AI ahead of available external providers', async () => {
     mocks.registry = [candidate('healthy-a'), candidate('fallback', 'workers_ai')];
     const response = await request(1, [health('healthy-a'), health('fallback', 1, 'workers_ai')]);

@@ -319,6 +319,42 @@ describe('selectCandidates', () => {
     expect(explicit.map((candidate) => candidate.id)).toEqual(['nvidia-gpt-oss-20b']);
   });
 
+  it('defers the exact failed-only production models until recent evidence permits recovery', () => {
+    const candidates = getModelRegistry({
+      NVIDIA_API_KEY: 'test-key',
+      GEMINI_API_KEY: 'test-key',
+    } as Env);
+    const ultra = candidates.find((candidate) => candidate.id === 'nvidia-nemotron-3-ultra-550b')!;
+    const flash = candidates.find((candidate) => candidate.id === 'gemini-3.5-flash')!;
+    const sibling = candidates.find((candidate) => candidate.id === 'gemini-3.5-flash-lite')!;
+    const ultraKey = `${ultra.provider}:${ultra.model}`;
+    const flashKey = `${flash.provider}:${flash.model}`;
+    const siblingKey = `${sibling.provider}:${sibling.model}`;
+    const states = new Map([
+      [ultraKey, { ...snapshot(ultraKey, 0, 145), attempts: 33 }],
+      [flashKey, { ...snapshot(flashKey, 0, 11779), attempts: 13 }],
+      [siblingKey, snapshot(siblingKey, 0, 1188)],
+    ]);
+    const scoped = [ultra, flash, sibling];
+    const options = { stream: false, now: Date.now(), requiredCapabilities: { jsonMode: true } };
+    expect(selectCandidates(scoped, states, options)).toEqual([sibling]);
+    expect(selectCandidates(scoped, states, { ...options, min_reasoning_level: 'high' })).toEqual(
+      []
+    );
+    expect(selectCandidates(scoped, states, { ...options, modelOverride: ultra.id })).toEqual([
+      ultra,
+    ]);
+    expect(selectCandidates([flash], states, { ...options, explicitProvider: true })).toEqual([
+      flash,
+    ]);
+
+    states.set(ultraKey, { ...states.get(ultraKey)!, attempts: 9 });
+    states.set(flashKey, { ...states.get(flashKey)!, successRate: 1 / 13 });
+    expect(selectCandidates(scoped, states, options)).toEqual(expect.arrayContaining(scoped));
+    states.set(ultraKey, { ...states.get(ultraKey)!, attempts: 0, successRate: 0.5 });
+    expect(selectCandidates(scoped, states, options)).toContain(ultra);
+  });
+
   it('keeps reviewed failing paths out of automatic routing but explicitly probeable', () => {
     const candidates: ModelCandidate[] = [
       registry[0]!,

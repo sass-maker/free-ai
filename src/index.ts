@@ -24,7 +24,6 @@ import {
   getProviderLimits,
   getRateLimitConfig,
   getSttRegistry,
-  isAutomaticRoutingEligible,
   isOpenAIModelSelection,
   isWorkersAiEnabled,
 } from './config';
@@ -86,6 +85,7 @@ import type { FallbackHop, RoutingOutcome } from './routing/ledger';
 import {
   deriveRequiredCapabilities,
   healthyRotationPoolSize,
+  isAutomaticRoutingEligibleWithHealth,
   selectCandidates,
 } from './router/select-model';
 import {
@@ -1898,6 +1898,7 @@ async function runCandidateSelection(
         stream: normalized.stream,
         now,
         modelOverride: forcedModel,
+        explicitProvider: Boolean(getForcedTextProvider(c)),
         excludedKeys: forcedModel ? undefined : fleetModelExclusions(c.req.raw),
         requiredCapabilities,
         evaluationMap,
@@ -2975,7 +2976,7 @@ async function buildModelListResponse(env: Env): Promise<ModelListResponse> {
           evaluation_sample_count: evaluation?.sampleCount ?? 0,
           evaluated_at: evaluation?.evaluatedAt ?? null,
           enabled: candidate.enabled,
-          automatic_routing: isAutomaticRoutingEligible(candidate),
+          automatic_routing: isAutomaticRoutingEligibleWithHealth(candidate, snapshot),
         };
       })
     )
@@ -3236,7 +3237,13 @@ app.openapi(routingStatusRoute, async (c) => {
   const stateMap = await healthLookup(c.env, keys, lookupLimits, now);
   const evaluationMap = parseEvaluationWeights(c.env.MODEL_EVALUATIONS_JSON);
   const quotaStatuses = await getRoutingQuotaStatuses(c.env, registry);
-  const automaticRegistry = registry.filter(isAutomaticRoutingEligible);
+  const automaticRegistry = registry.filter((candidate) =>
+    isAutomaticRoutingEligibleWithHealth(
+      candidate,
+      stateMap.get(getModelKey(candidate.provider, candidate.model))
+    )
+  );
+  const automaticIds = new Set(automaticRegistry.map((candidate) => candidate.id));
   const routableRegistry = automaticRegistry.filter((candidate) =>
     providerQuotaAllowsCandidate(candidate, quotaStatuses)
   );
@@ -3255,7 +3262,7 @@ app.openapi(routingStatusRoute, async (c) => {
   for (const candidate of registry) {
     const provider = providers[candidate.provider] ?? emptyProviderStats();
     provider.configured_models += 1;
-    if (!isAutomaticRoutingEligible(candidate)) {
+    if (!automaticIds.has(candidate.id)) {
       provider.manual_only_models += 1;
     }
     providers[candidate.provider] = provider;

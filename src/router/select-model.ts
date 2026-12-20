@@ -94,6 +94,31 @@ export function deriveRequiredCapabilities(options: {
 
 const clamp = (value: number, min = 0, max = 1): number => Math.max(min, Math.min(max, value));
 
+const MIN_RELIABILITY_OBSERVATIONS = 10;
+// These exact models repeatedly failed in the 2026-12-20 production ledger.
+// Defer automatic traffic only while the existing 24-hour routing history
+// confirms no successes. Aging observations and explicit recovery can restore
+// eligibility without disabling the provider or changing its quota.
+const REPEATED_FAILURE_MODELS = new Set([
+  'nvidia:nvidia/nemotron-3-ultra-550b-a55b',
+  'gemini:gemini-3.5-flash',
+]);
+
+export function isAutomaticRoutingEligibleWithHealth(
+  candidate: ModelCandidate,
+  state: ModelStateSnapshot | undefined
+): boolean {
+  return (
+    isAutomaticRoutingEligible(candidate) &&
+    !(
+      state &&
+      state.attempts >= MIN_RELIABILITY_OBSERVATIONS &&
+      state.successRate === 0 &&
+      REPEATED_FAILURE_MODELS.has(`${candidate.provider}:${candidate.model}`)
+    )
+  );
+}
+
 function reasoningFit(requested: ReasoningEffort, candidateTier: ReasoningTier): number {
   if (requested === 'auto') {
     return candidateTier === 'medium' ? 1 : 0.8;
@@ -135,7 +160,8 @@ export function computeScore(
     candidate.priority * 0.02;
 
   // Enough failed observations should outweigh latency, priority and evaluation bonuses.
-  const reliabilityWeight = state && state.attempts >= 10 && successRate < 0.3 ? 0.25 : 1;
+  const reliabilityWeight =
+    state && state.attempts >= MIN_RELIABILITY_OBSERVATIONS && successRate < 0.3 ? 0.25 : 1;
   return score * evalWeight * reliabilityWeight;
 }
 
@@ -144,6 +170,7 @@ interface SelectOptions {
   stream: boolean;
   now: number;
   modelOverride?: string;
+  explicitProvider?: boolean;
   excludedKeys?: Set<string>;
   requiredCapabilities?: RequiredCapabilities;
   evaluationMap?: Map<string, ModelEvaluationSnapshot>;
@@ -225,7 +252,14 @@ function isCandidateAvailable(
   stateMap: Map<string, ModelStateSnapshot>,
   options: SelectOptions
 ): boolean {
-  if (!options.modelOverride && !isAutomaticRoutingEligible(candidate)) return false;
+  const key = `${candidate.provider}:${candidate.model}`;
+  const state = stateMap.get(key);
+  if (!options.modelOverride) {
+    const eligible = options.explicitProvider
+      ? isAutomaticRoutingEligible(candidate)
+      : isAutomaticRoutingEligibleWithHealth(candidate, state);
+    if (!eligible) return false;
+  }
   if (options.stream && !candidate.supportsStreaming) return false;
   if (
     options.modelOverride &&
@@ -244,10 +278,9 @@ function isCandidateAvailable(
   )
     return false;
 
-  const key = `${candidate.provider}:${candidate.model}`;
   if (options.excludedKeys?.has(key)) return false;
 
-  return !isCandidateInCooldown(stateMap.get(key), options.now);
+  return !isCandidateInCooldown(state, options.now);
 }
 
 function rankCandidates(
