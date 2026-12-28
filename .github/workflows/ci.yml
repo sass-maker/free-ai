@@ -26,6 +26,9 @@ jobs:
         with:
           python-version: '3.11'
 
+      - name: Check daily report on synthetic data
+        run: node --test scripts/daily-actions.test.mjs
+
       - name: Install Dependencies
         run: pnpm install --frozen-lockfile
 
