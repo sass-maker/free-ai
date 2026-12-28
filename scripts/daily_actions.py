@@ -19,12 +19,16 @@ WITH recent AS MATERIALIZED (
   SELECT date, successful_requests AS ok, failed_requests AS failed, total_requests AS total
   FROM project_analytics ORDER BY rowid DESC LIMIT {CAP + 1}
 )
-SELECT CASE WHEN (SELECT count(*) FROM recent) <= {CAP}
-  AND count(*) = count(CASE WHEN typeof(ok) = 'integer' AND ok >= 0
+SELECT CASE WHEN (SELECT count(*) FROM recent) > {CAP} THEN -1
+  WHEN count(*) = count(CASE WHEN typeof(ok) = 'integer' AND ok >= 0
     AND typeof(failed) = 'integer' AND failed >= 0
     AND typeof(total) = 'integer' AND total = ok + failed THEN 1 END)
   THEN sum(ok) END AS total FROM recent WHERE date = ?
 """
+
+
+class ReadLimitExceeded(ValueError):
+    """A capped source cannot establish a complete day."""
 
 
 def exchange(url, token, body=None):
@@ -75,6 +79,8 @@ def report(now, env, bindings, send=exchange):
     count = row["total"]
     if response["success"] is not True or result["success"] is not True:
         raise ValueError()
+    if type(count) is int and count == -1:
+        raise ReadLimitExceeded()
     if type(count) is not int or not 0 <= count <= 1_000_000:
         raise ValueError()
     identity = send(identity_url(env["ACTIONS_ID_TOKEN_REQUEST_URL"]),
@@ -86,5 +92,7 @@ if __name__ == "__main__":
     try:
         with Path("wrangler.toml").open("rb") as config:
             report(datetime.now(timezone.utc), os.environ, tomllib.load(config)["d1_databases"])
+    except ReadLimitExceeded:
+        raise SystemExit("Daily report unavailable within read budget.") from None
     except Exception:
         raise SystemExit("Daily gateway reporting unavailable.") from None

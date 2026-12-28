@@ -66,7 +66,7 @@ class DailyActionsTest(unittest.TestCase):
         self.assertEqual(self.calls[-1][2]["count"], 0)
         self.calls.clear()
         self.db.execute("INSERT INTO project_analytics VALUES ('extra','2026-12-27','','',1,1,0)")
-        with self.assertRaises(ValueError):
+        with self.assertRaises(module["ReadLimitExceeded"]):
             self.run_report()
         self.assertEqual(len(self.calls), 1)
 
